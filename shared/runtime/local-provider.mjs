@@ -51,13 +51,14 @@ export async function assertNoManagedContainers(roots,{podman=process.env.AGENT_
     throw Error('A managed Podman container still exists; inspect and stop/remove it safely before recovery');
 }
 
-export function podmanArgs({engine='podman',rootless=false,name,workspace,codexHome,image,cpus=1,memoryMiB=4096,pidsLimit=512,uid=process.getuid?.(),gid=process.getgid?.(),selinux=false,interactive=false,agentOsMcp=false,runtime='codex',authRoot},command){
+export function podmanArgs({engine='podman',rootless=false,name,workspace,codexHome,image,cpus=1,memoryMiB=4096,pidsLimit=512,uid=process.getuid?.(),gid=process.getgid?.(),selinux=false,interactive=false,agentOsMcp=false,runtime='codex',authRoot,managedCheckout=false,bootstrap=false},command){
   if(!imageRef(image)||!/^[a-z0-9-]+$/.test(name)||!Number.isInteger(uid)||!Number.isInteger(gid)||uid===0)throw new Error('valid image and non-root host identity required');
   if([workspace,codexHome].some(v=>typeof v!=='string'||!v.startsWith('/')||/[\x00-\x1f,:]/.test(v)))throw new Error('invalid mount path');
   positive(cpus,0.1,64); positive(memoryMiB,512,262144);positive(pidsLimit,64,8192);
   if(!['codex','claude','antigravity'].includes(runtime))throw Error('unknown runtime');
   if(runtime==='antigravity'&&(typeof authRoot!=='string'||!authRoot.startsWith('/')||/[\x00-\x1f,:]/.test(authRoot)))throw Error('invalid managed auth mount');
   if(!['podman','docker'].includes(engine))throw Error('Unknown container engine');
+  if((managedCheckout||bootstrap)&&runtime!=='codex'||bootstrap&&!managedCheckout)throw Error('Invalid checkout container');
   const mount=(src,dst)=>`${src}:${dst}:rw${selinux?',Z':''}`;
   return ['run','--rm','--interactive',...(interactive?['--tty']:[]),'--name',name,
     '--pull=never','--log-driver=none',...(engine==='podman'?['--network=private','--pid=private','--userns=keep-id']:['--network=bridge']),'--ipc=private','--user',engine==='docker'&&rootless?'0:0':`${uid}:${gid}`,'--cap-drop=ALL','--security-opt=no-new-privileges',
@@ -65,9 +66,9 @@ export function podmanArgs({engine='podman',rootless=false,name,workspace,codexH
     '--cpus',String(cpus),'--memory',`${memoryMiB}m`,'--pids-limit',String(pidsLimit),
     '--volume',mount(workspace,'/workspace'),'--volume',mount(codexHome,runtime==='claude'?'/claude-state':runtime==='antigravity'?'/agy-state':'/codex-state'),
     ...(runtime==='antigravity'?['--volume',mount(authRoot,'/agy-auth')]:[]),
-    '--workdir','/workspace',...(runtime==='antigravity'?['--env','HOME=/agy-state','--env','AGY_CLI_DISABLE_AUTO_UPDATE=true','--env','AGENT_OS_MCP_URL']:runtime==='claude'?['--env','HOME=/claude-state','--env','CLAUDE_CONFIG_DIR=/claude-state/.claude','--env','CLAUDE_CODE_OAUTH_TOKEN','--env','DISABLE_AUTOUPDATER=1','--env','CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1']:['--env','HOME=/tmp','--env','CODEX_HOME=/codex-state']),
+    '--workdir','/workspace',...(runtime==='antigravity'?['--env','HOME=/agy-state','--env','AGY_CLI_DISABLE_AUTO_UPDATE=true','--env','AGENT_OS_MCP_URL']:runtime==='claude'?['--env','HOME=/claude-state','--env','CLAUDE_CONFIG_DIR=/claude-state/.claude','--env','CLAUDE_CODE_OAUTH_TOKEN','--env','DISABLE_AUTOUPDATER=1','--env','CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1']:['--env',managedCheckout?'HOME=/codex-state/home':'HOME=/tmp','--env','CODEX_HOME=/codex-state',...(managedCheckout?['--env','PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/codex-state/home/.local/bin']:[])]),
     ...(agentOsMcp?['--env','AGENT_OS_MCP_TOKEN']:[]),
-    '--entrypoint',runtime==='antigravity'?'/opt/agent-os/agy-entrypoint':runtime==='claude'?'claude':'codex',image,...command];
+    '--entrypoint',bootstrap?'node':runtime==='antigravity'?'/opt/agent-os/agy-entrypoint':runtime==='claude'?'claude':'codex',image,...command];
 }
 
 export class LocalProvider {
@@ -113,7 +114,7 @@ export class LocalProvider {
     if(code===0)throw new Error('session container already exists');
     if(code!==1)throw new Error('unable to verify Podman container state');
   }
-  #args(p,command,interactive=false,agentOsMcp=false){return podmanArgs({...this.resources,engine:this.engine,rootless:this.engineInfo.rootless,name:p.name,workspace:p.workspace,codexHome:p.codexHome,image:this.image,selinux:this.selinux,interactive,agentOsMcp,runtime:this.runtime,authRoot:this.authRoot},command);}
+  #args(p,command,interactive=false,agentOsMcp=false,extra={}){return podmanArgs({...this.resources,engine:this.engine,rootless:this.engineInfo.rootless,name:p.name,workspace:p.workspace,codexHome:p.codexHome,image:this.image,selinux:this.selinux,interactive,agentOsMcp,runtime:this.runtime,authRoot:this.authRoot,...extra},command);}
   async login(sessionId){
     if(this.runtime!=='codex')throw Error('Use claude setup-token for Claude subscription authentication');
     const p=await this.#session(sessionId);
@@ -124,7 +125,7 @@ export class LocalProvider {
       if(code!==0)throw new Error(`Codex device login exited with status ${code??'unknown'}; check the terminal output and ChatGPT device-code settings`);
     });
   }
-  async run({sessionId,operationId,input,timeoutMs,mcp,kind,goal}){
+  async run({sessionId,operationId,input,timeoutMs,mcp,kind,goal,checkout}){
     if(mcp!==undefined){
       const u=new URL(mcp.url);
       if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/mcp'||!/^[A-Za-z0-9_-]{122}$/.test(mcp.token)||!mcp.token.startsWith('rp1_'))throw Error('invalid MCP operation credential');
@@ -148,19 +149,50 @@ export class LocalProvider {
         // Seed only from the login-only profile, never from another task.
         await cp(join(this.loginProfile,'.gemini'),join(p.codexHome,'.gemini'),{recursive:true,force:false,errorOnExist:true});
       }
-      const executionId=randomUUID();const state={sessionId,runtimeVersion:this.runtimeVersion,image:this.image,threadId:previous?.threadId??null,generation:(previous?.generation??0)+1,phase:'starting',operationId,executionId,receipts};
+      const executionId=randomUUID();const state={sessionId,runtimeVersion:this.runtimeVersion,image:this.image,threadId:previous?.threadId??null,generation:(previous?.generation??0)+1,phase:'starting',operationId,executionId,receipts,...(previous?.checkout?{checkout:previous.checkout}:{})};
       await writeState(p.statePath,state);
       let server,deliveryFailure=false,turnIssued=false;let chain=Promise.resolve();
       const emit=event=>{chain=chain.then(()=>this.onEvent(event)).catch(()=>{deliveryFailure=true;});};
       const normalize=telemetryNormalizer({sessionId,executionId,knownMcpTools:this.knownMcpTools,runtime:this.runtime,model:this.model,previousUsage:previous?.usageBaseline,resumed:!!previous?.threadId});
       try{
+        if(checkout){
+          let preparation;
+          try{
+            preparation=await checkout.prepare(previous?.checkout);
+            if(preparation){
+              await dir(join(p.codexHome,'home'));
+              const {containerScript,bound,...payload}=preparation;
+              // Use the ordinary restricted container boundary, but not the
+              // nested model shell sandbox. Secrets go only over stdin.
+              const process=this.spawnProcess(this.podman,this.#args(p,['-e',containerScript],false,false,{managedCheckout:true,bootstrap:true}),{env:hostEnv(),stdio:['pipe','ignore','ignore'],shell:false});
+              await new Promise((resolve,reject)=>{
+                const timer=setTimeout(()=>{process.kill('SIGTERM');reject(Error('Checkout timed out'));},240000);
+                process.once('error',()=>{clearTimeout(timer);reject(Error('Checkout container failed'));});
+                process.stdin.on('error',()=>{});
+                process.once('close',code=>{clearTimeout(timer);code===0?resolve():reject(Error('Checkout preflight failed'));});
+                process.stdin.end(JSON.stringify(payload));
+              });
+              await this.#noContainer(p.name);
+              state.checkout=bound;
+            }
+          }catch{
+            // No model turn has run. Check the actual container before
+            // declaring the operation failed and releasing the account.
+            await this.#noContainer(p.name);
+            if(preparation?.bound)await checkout.failed(preparation.bound);
+            const receipt={status:'failed',code:'CHECKOUT_PREFLIGHT_FAILED',threadId:state.threadId,executionId,generation:state.generation};
+            state.phase='idle';state.receipts[operationId]={inputDigest,result:receipt};
+            await writeState(p.statePath,state);return receipt;
+          }
+        }
+        const managedCheckout=this.runtime==='codex'&&!!state.checkout;
         const config=['cli_auth_credentials_store="file"','developer_instructions='+JSON.stringify("You are a task agent supervised by Agent OS. Use the Agent OS MCP tools as the authoritative source for task context, assignment, plan dependencies, acceptance criteria, project knowledge, communication and progress. Read the current skill and task delegation before starting. Never invent completion evidence. Report progress and evidence through Agent OS and request human intervention when blocked or approval is needed. Use the Agent OS Git proxy when provided. Respect the assigned task and the container boundary; do not request host credentials or modify host configuration. Preserve session continuity and follow the current Agent OS skill over this general guidance."),...(mcp?[
           'mcp_servers.agent-os.url='+JSON.stringify(mcp.url),
           'mcp_servers.agent-os.bearer_token_env_var="AGENT_OS_MCP_TOKEN"',
           'mcp_servers.agent-os.required=true',
           'shell_environment_policy.exclude=["AGENT_OS_MCP_TOKEN"]',
         ]:[])];
-        const launcher=args=>this.spawnProcess(this.podman,this.#args(p,args,false,!!mcp),{
+        const launcher=args=>this.spawnProcess(this.podman,this.#args(p,args,false,!!mcp,{managedCheckout}),{
           stdio:['pipe','pipe','pipe'],
           env:{...hostEnv(),...(mcp?{AGENT_OS_MCP_TOKEN:mcp.token,...(this.runtime==='antigravity'?{AGENT_OS_MCP_URL:mcp.url}:{})}:{}),
             ...(this.runtime==='claude'?{CLAUDE_CODE_OAUTH_TOKEN:this.subscriptionToken}:{})},shell:false});
@@ -171,7 +203,7 @@ export class LocalProvider {
         // Persist the provider-confirmed thread before issuing a turn. Never
         // replace a missing resumed thread with a newly created conversation.
         state.phase='running';await writeState(p.statePath,state);
-        turnIssued=true;const result=await server.turn({threadId:state.threadId,input,timeoutMs,goal});
+        turnIssued=true;const result=await server.turn({threadId:state.threadId,input,timeoutMs,goal,...(managedCheckout?{sandboxPolicy:{type:'externalSandbox',networkAccess:'enabled'}}:{})});
         if(this.runtime==='antigravity'){if(!id(result.threadId)||state.threadId&&state.threadId!==result.threadId)throw Error('Antigravity conversation mismatch');state.threadId=result.threadId;}
         // Stop the actual container before marking the session reusable.
         await server.close();await this.#noContainer(p.name);await chain;

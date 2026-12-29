@@ -121,7 +121,7 @@ export class AppServer extends EventEmitter {
     return actual;
   }
   /** Wait for a matching completion, including events that race the start RPC. */
-  async turn({threadId, input, timeoutMs=30*60_000,goal}) {
+  async turn({threadId, input, timeoutMs=30*60_000,goal,sandboxPolicy}) {
     if(this.#activeThread)throw Error('Concurrent App Server turns are not supported');
     this.#activeThread=threadId;
     const completions=new Map(); let turnId; let finish, fail; let timer;
@@ -143,7 +143,7 @@ export class AppServer extends EventEmitter {
       if(goal?.action==='resume-existing'){
         try{const current=await this.request('thread/goal/get',{threadId});paused=current?.goal?.status==='paused';}catch{/* older runtime: ordinary session resume */}
       }
-      const response=await this.request('turn/start',{threadId,input},{timeoutMs:Math.min(timeoutMs,this.#timeout)});
+      const response=await this.request('turn/start',{threadId,input,...(sandboxPolicy?{sandboxPolicy,approvalsReviewer:'user',approvalPolicy:'on-request'}:{})},{timeoutMs:Math.min(timeoutMs,this.#timeout)});
       turnId=response?.turn?.id;this.#activeTurn=turnId;
       if(typeof turnId!=='string'||!turnId)throw new Error('turn identity missing');
       if(paused&&!completions.has(turnId))await this.request('thread/goal/set',{threadId,status:'active'});

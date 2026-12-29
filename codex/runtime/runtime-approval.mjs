@@ -35,7 +35,7 @@ export function approvalDescriptor(method,p,changes){
 export function approvalResponse(method,approved,params){
   if(method===mcp)return approved?{action:'accept',content:{}}:{action:'decline',content:null};
   if(method===permissions)return {permissions:approved?params.permissions:{},scope:'turn'};
-  return {decision:approved?'accept':'decline'};
+  return {decision:approved?'accept':method===command&&Array.isArray(params?.availableDecisions)&&!params.availableDecisions.includes('decline')&&params.availableDecisions.includes('cancel')?'cancel':'decline'};
 }
 // Host-side transport, using the same operation-scoped credential that was
 // injected into the container. Never log the body or Authorization header.
