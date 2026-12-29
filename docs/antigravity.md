@@ -4,15 +4,17 @@ Agent OS uses Google's official `agy` CLI and personal Google AI sign-in, not an
 
 ## Connect
 
-Register a local provider with environment `antigravity` in Agent OS and run:
+Register one host in Agent OS and run:
 
 ```sh
-agent-os connect antigravity
+agent-os connect PROVIDER_ID
+agent-os enable antigravity --model MODEL_ID
+agent-os start
 ```
 
 Follow the official browserless login instructions. The host daemon runs through systemd or launchd; tasks use a local Docker or Podman container. AMD64 and ARM64 are supported by the build pipeline. A separate encrypted Secret Service collection is created per provider. The host's macOS Keychain or Linux desktop keyring is never mounted or copied.
 
-To sign in again, stop the provider, run `agent-os login antigravity`, then `agent-os start antigravity`. If multiple providers are registered, append the provider ID. Never provide Google credentials to Agent OS.
+To sign in again, stop the provider, run `agent-os login antigravity`, then `agent-os start`. Never provide Google credentials to Agent OS.
 
 ## Runtime
 

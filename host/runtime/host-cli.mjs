@@ -54,26 +54,55 @@ async function signIn(runtime,settings,image,force=false){
     await writeFile(join(config(),'claude-subscription-token'),token+'\n',{mode:0o600});
   }else run(process.execPath,[join(source,'antigravity/runtime/login.mjs'),root,settings.engine,image]);
 }
-export function hostCommand(argv,registered){const [cmd,sub]=argv;return ['enable','disable','models'].includes(cmd)||cmd==='connect'&&(!sub||uuid(sub)||sub==='--engine')||['start','stop','restart','status','logs'].includes(cmd)&&!sub||registered&&['login','update'].includes(cmd)&&(!sub||runtimes.includes(sub))&&argv.length<=2;}
+export const defaultProviderUrl='wss://provider.agent-os.archeonis.dev/provider';
+export const hostCommands=new Set(['connect','enable','disable','models','login','update','start','stop','restart','status','logs']);
+export function parseConnectArgs(args){
+  let engine='auto',seenEngine=false;
+  const fields=[];
+  for(let i=0;i<args.length;i++){
+    if(args[i]==='--engine'){
+      if(seenEngine||!['auto','docker','podman'].includes(args[i+1]))throw Error('Choose auto, docker or podman');
+      seenEngine=true;engine=args[++i];
+    }else fields.push(args[i]);
+  }
+  const [providerId,url=defaultProviderUrl]=fields;
+  if(fields.length>2||(fields.length>0&&(!uuid(providerId)||(url!==defaultProviderUrl&&!/^wss:\/\/[a-z0-9]+\.execute-api\.eu-north-1\.amazonaws\.com\/provider$/.test(url)))))throw Error('Use agent-os connect PROVIDER_ID from Agent OS Integrations');
+  return {providerId,url,engine};
+}
+export function validateHostArgs(argv){
+  const [cmd,...args]=argv;
+  if(cmd==='connect'){parseConnectArgs(args);return;}
+  if(['start','stop','restart','status','logs','models'].includes(cmd)){
+    if(args.length)throw Error('Usage: agent-os '+cmd+' (one host, no runtime or provider ID)');
+    return;
+  }
+  if(!['enable','disable','login','update'].includes(cmd)||!runtimes.includes(args[0]))throw Error('Choose codex, claude or antigravity');
+  if(cmd==='enable'){
+    const models=args.slice(1);
+    if(!models.length||models.length%2)throw Error('Use --model exact-model-id (repeatable)');
+    for(let i=0;i<models.length;i+=2){if(models[i]!=='--model')throw Error('Use --model exact-model-id (repeatable)');validateModel(args[0],models[i+1]);}
+  }else if(args.length!==1)throw Error('Usage: agent-os '+cmd+' <runtime>');
+}
 export async function hostMain(argv){
+  validateHostArgs(argv);
   const [cmd,...args]=argv;
   if(process.getuid()===0)throw Error('Run as your regular host user');
   if(cmd==='connect'){
     await requireStopped();await privateDir(config());await privateDir(state());
-    const parsed=[];let requested='auto';
-    for(let i=0;i<args.length;i++){if(args[i]==='--engine')requested=args[++i];else parsed.push(args[i]);}
-    let [providerId,url]=parsed;
-    if(!providerId&&process.stdin.isTTY){const rl=createInterface({input:process.stdin,output:process.stderr});try{providerId=(await rl.question('Provider ID: ')).trim();url=(await rl.question('WebSocket URL: ')).trim();}finally{rl.close();}}
-    if(parsed.length>2||!uuid(providerId)||!/^wss:\/\/[a-z0-9]+\.execute-api\.eu-north-1\.amazonaws\.com\/provider$/.test(url??''))throw Error('Supply host registration UUID and WebSocket URL');
+    let {providerId,url,engine:requested}=parseConnectArgs(args);
+    if(!providerId&&process.stdin.isTTY){const rl=createInterface({input:process.stdin,output:process.stderr});try{providerId=(await rl.question('Provider ID from Agent OS: ')).trim();}finally{rl.close();}}
+    parseConnectArgs([providerId,url]);
     const existing=await readJson(settingsFile());
     if(existing&&existing.providerId!==providerId)throw Error('A different host is already registered; preserve existing sessions and revoke explicitly before replacing');
-    const engine=detectEngine(requested).name;
+    const engine=detectEngine(requested==='auto'&&existing?existing.engine:requested).name;
     if(existing&&existing.engine!==engine)throw Error('Existing host uses a different engine');
     manageService('check','host');
     if(!existing){
       const token=hidden('Agent OS provider token');if(!/^[A-Za-z0-9_-]{43}$/.test(token))throw Error('Invalid provider token');
       await writeFile(join(config(),'provider-token'),token+'\n',{mode:0o600,flag:'wx'});
       await saveJson(settingsFile(),{providerId,url,engine,runtimes:{}});
+    }else if(existing.url!==url){
+      await saveJson(settingsFile(),{...existing,url});
     }
     manageService('install','host');
     console.log('Registered. Enable local runtimes, then agent-os start.');return 0;

@@ -4,8 +4,7 @@ import {spawn} from 'node:child_process';
 import {AntigravityStream,antigravityArgs} from '../runtime/antigravity-stream.mjs';
 import {AntigravityAdapter} from '../runtime/antigravity-adapter.mjs';
 import {podmanArgs} from '../../shared/runtime/local-provider.mjs';
-import {connectArgs,serviceUnit,main} from '../../bin/agent-os.mjs';
-const id='00000000-0000-4000-8000-000000000001',conversation='00000000-0000-4000-8000-000000000002',url='wss://example1234.execute-api.eu-north-1.amazonaws.com/provider';
+const id='00000000-0000-4000-8000-000000000001',conversation='00000000-0000-4000-8000-000000000002';
 const mcp={url:'https://agent-os.archeonis.dev/mcp',token:'rp1_'+'x'.repeat(118)};
 const fake=(events)=>spawn(process.execPath,['-e',`let input='';process.stdin.on('data',d=>input+=d);process.stdin.on('end',()=>{if(JSON.parse(input).message.content!=='test')process.exit(2);for(const e of ${JSON.stringify(events)})console.log(JSON.stringify(e))})`],{stdio:['pipe','pipe','pipe']});
 const init={event:'init',conversation_id:conversation,init:{cwd:'/workspace',tools:['mcp__agent_os__get_agent_os_skill']}};
@@ -33,11 +32,4 @@ test('container mounts the isolated task and credential directories only',()=>{
     const args=podmanArgs({engine,name:'agent-os-test',workspace:'/tmp/work',codexHome:'/tmp/task',authRoot:'/tmp/auth',image:'sha256:'+'a'.repeat(64),uid:1000,gid:1000,runtime:'antigravity',agentOsMcp:true},['task']);
     assert.ok(args.includes('/tmp/auth:/agy-auth:rw'));assert.ok(args.includes('/tmp/task:/agy-state:rw'));assert.ok(args.includes('--read-only'));assert.ok(!args.some(x=>x.includes('docker.sock')||x.includes('DBUS_SESSION_BUS_ADDRESS')));
   }
-});
-test('CLI routes Antigravity connect and service management',async()=>{
-  assert.deepEqual(connectArgs('antigravity',[id,url]),[id,url,'antigravity']);
-  assert.throws(()=>connectArgs('antigravity',[id,url,'default']));
-  assert.equal(serviceUnit('antigravity',id),`agent-os-antigravity-provider@${id}.service`);
-  const calls=[];await main(['connect','antigravity',id,url,'--engine','docker'],{run:async(...a)=>{calls.push(a);return 0;}});
-  assert.match(calls[0][1][0],/connect-antigravity-provider.sh$/);assert.equal(calls[0][2].env.AGENT_OS_CONTAINER_ENGINE,'docker');
 });

@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {HostAdapter,validateModel} from '../runtime/host-models.mjs';
-import {hostCommand} from '../runtime/host-cli.mjs';
+
 import {serviceSpec} from '../../shared/runtime/service-manager.mjs';
 const sessionId='00000000-0000-4000-8000-000000000001';
 test('only an explicitly permitted model is selected; exact route survives restart and denial never falls back',async()=>{
@@ -17,8 +17,7 @@ test('only an explicitly permitted model is selected; exact route survives resta
     assert.throws(()=>validateModel('codex','auto'));
   }finally{await rm(root,{recursive:true,force:true});}
 });
-test('one host service on both platforms; runtime-qualified CLI routes remain compatible',()=>{
-  assert.equal(hostCommand(['connect',sessionId,'wss://test'],false),true);assert.equal(hostCommand(['connect','codex',sessionId],false),false);
+test('one host service on both platforms',()=>{
   assert.equal(serviceSpec('host',undefined,{platform:'linux'}).unit,'agent-os-host-provider.service');
   assert.equal(serviceSpec('host',undefined,{platform:'darwin'}).label,'dev.archeonis.agent-os.host');
 });

@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/archeonis/agent-os-cli/main/scripts
 
 ## Connect
 
-Register a workstation in Agent OS → Integrations. Run its generated command (or `agent-os connect`). Enable the runtimes and exact model IDs you want to advertise, then start the host.
+Register a workstation in Agent OS → Integrations. Run its generated command (or `agent-os connect PROVIDER_ID`). The WebSocket endpoint is selected automatically. Enable the runtimes and exact model IDs you want to advertise, then start the host.
 
 ```sh
 agent-os enable codex --model MODEL_ID
@@ -30,7 +30,7 @@ Follow the official subscription login prompts. Repeat `--model` for several IDs
 | Command | Purpose |
 | --- | --- |
 | `agent-os models` | List locally enabled model IDs |
-| `agent-os start / stop / status / logs` | Manage one host daemon |
+| `agent-os start / stop / restart / status / logs` | Manage one host daemon |
 | `agent-os enable / disable <runtime>` | Configure runtimes while stopped |
 | `agent-os login <runtime>` | Renew subscription login while stopped |
 | `agent-os update <runtime>` | Download runtime update immediately |
