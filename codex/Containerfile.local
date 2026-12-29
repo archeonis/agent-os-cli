@@ -1,0 +1,9 @@
+# Local-only rootless Podman development image. No AWS roles, host sockets,
+# GitHub credentials or supervisor secrets belong inside this image.
+FROM docker.io/library/node:22-bookworm-slim
+ARG CODEX_VERSION=0.175.0
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl ripgrep python3 make g++ bubblewrap && rm -rf /var/lib/apt/lists/* \
+ && npm install --global --no-audit --no-fund @openai/codex@${CODEX_VERSION} && codex --version
+COPY system-prompt.txt /opt/agent-os/system-prompt.txt
+WORKDIR /workspace
+ENTRYPOINT ["codex"]

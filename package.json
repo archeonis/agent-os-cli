@@ -1,0 +1,36 @@
+{
+  "name": "@archeonis/agent-os-cli",
+  "version": "0.2.0",
+  "description": "Agent OS CLI: local runtime providers and authorized MCP connection",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "agent-os": "bin/agent-os.mjs"
+  },
+  "files": [
+    "bin/",
+    "codex/runtime/",
+    "codex/scripts/",
+    "codex/systemd/",
+    "codex/Containerfile.local",
+    "claude/runtime/",
+    "claude/scripts/",
+    "claude/systemd/",
+    "claude/Containerfile",
+    "shared/runtime/",
+    "README.md",
+    "codex/system-prompt.txt",
+    "claude/system-prompt.txt",
+    "images/"
+  ],
+  "scripts": {
+    "check": "find bin shared/runtime codex/runtime claude/runtime -name '*.mjs' -print0 | xargs -0 -n1 node --check",
+    "test": "node --test test/*.test.mjs codex/test/local-provider.test.mjs codex/test/provider-service.test.mjs claude/test/claude-provider.test.mjs"
+  },
+  "dependencies": {
+    "mcp-remote": "0.20.0"
+  }
+}

@@ -1,0 +1,18 @@
+# Source from provider installer after setting src, runtime and version.
+# Only select a local engine; Docker context remote hosts are unsupported.
+read -r engine rootless < <(node "$src/../shared/runtime/container-engine.mjs" "${AGENT_OS_CONTAINER_ENGINE:-auto}")
+[[ $engine == docker || $engine == podman ]] || exit 1
+export AGENT_OS_CONTAINER_ENGINE="$engine"
+image="agent-os-$runtime:$version"
+archive="$src/../images/agent-os-$runtime-$version-$(uname -m).tar"
+if ! "$engine" image inspect "$image" >/dev/null 2>&1; then
+  if [[ -f "$archive" ]]; then
+    (cd "$(dirname "$archive")" && sha256sum -c "$(basename "$archive").sha256")
+    "$engine" load -i "$archive"
+  else
+    echo "No bundled image for this architecture; building from the included recipe."
+    "$engine" build --build-arg "CODEX_VERSION=$version" --build-arg "CLAUDE_VERSION=$version" -f "$src/$containerfile" -t "$image" "$src"
+  fi
+fi
+image=$("$engine" image inspect --format '{{.Id}}' "$image")
+[[ $image =~ ^(sha256:)?[a-f0-9]{64}$ ]] || exit 1

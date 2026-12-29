@@ -1,0 +1,8 @@
+# Build only for a trusted, single-user local workstation.
+FROM docker.io/library/node:22-bookworm-slim
+ARG CLAUDE_VERSION
+RUN test -n "$CLAUDE_VERSION" && apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl ripgrep python3 make g++ bubblewrap && rm -rf /var/lib/apt/lists/* \
+ && npm install --global --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_VERSION}" && claude --version
+COPY system-prompt.txt /opt/agent-os/system-prompt.txt
+WORKDIR /workspace
+ENTRYPOINT ["claude"]

@@ -1,0 +1,21 @@
+[Unit]
+Description=Agent OS Local Runtime Provider (local container engine)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/lib/agent-os-provider
+EnvironmentFile=%h/.config/agent-os-provider/provider.env
+LoadCredential=provider-token:%h/.config/agent-os-provider/provider-token
+ExecStart=/usr/bin/env node %h/.local/lib/agent-os-provider/codex/runtime/provider-service-entry.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+# Rootless Podman needs user namespaces and its normal runtime directory. Do not
+# use ProtectHome, PrivateUsers, RestrictNamespaces, or NoNewPrivileges here.
+TimeoutStopSec=30
+KillMode=control-group
+
+[Install]
+WantedBy=default.target
