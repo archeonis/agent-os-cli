@@ -15,8 +15,12 @@ export class AntigravityStream extends EventEmitter{
   async openThread({threadId,model}){if(threadId!=null&&!uuid(threadId))throw Error('Invalid Antigravity conversation');this.model=model;this.threadId=threadId??null;return this.threadId;}
   async turn({threadId,input,timeoutMs=30*60_000}){
     if(threadId!==this.threadId||this.child)throw Error('Invalid Antigravity turn');
-    const turnId=randomUUID(),items=new Map();let actual,terminal,buffer=Buffer.alloc(0),protocolError=false,denied=false;
+    const turnId=randomUUID(),items=new Map(),finished=new Set();let actual,terminal,buffer=Buffer.alloc(0),protocolError=false,denied=false,usageSeen=false;
     const notify=(method,params)=>this.emit('notification',{method,params:{threadId:actual,turnId,...params}});
+    const reportUsage=(u,usageId)=>{
+      if(!u||!['input_tokens','output_tokens','total_tokens'].some(k=>Number.isSafeInteger(u[k])&&u[k]>0))return;
+      usageSeen=true;notify('thread/tokenUsage/updated',{usageId,tokenUsage:{total:{inputTokens:u.input_tokens,outputTokens:u.output_tokens,totalTokens:u.total_tokens,reasoningOutputTokens:u.thinking_tokens,cachedInputTokens:u.cache_read_tokens}}});
+    };
     const consume=m=>{
       if(!m||typeof m!=='object'||terminal)throw Error('Unexpected Antigravity event');
       if(m.event==='init'){
@@ -25,25 +29,28 @@ export class AntigravityStream extends EventEmitter{
       }else if(m.event==='step_update'){
         const s=m.step_update;
         if(!actual||s?.conversation_id!==actual||!Number.isSafeInteger(s.step_index)||!['ACTIVE','DONE'].includes(s.state))throw Error('Invalid Antigravity step');
+        if(s.state==='DONE')reportUsage(s.usage,'step-'+s.step_index);
         if(s.step_type!=='tool')return;
         const name=s.tool_name, key=String(s.step_index), tool=mcpName(name);
+        if(finished.has(key))return;
         let item=items.get(key);
         if(!item){
           if(name==='run_command')item={type:'commandExecution',command:s.tool_info?.parameters?.CommandLine};
           else if(['write_to_file','replace_file_content','multi_replace_file_content'].includes(name))item={type:'fileChange',changes:[{}]};
           else if(tool)item={type:'mcpToolCall',server:'agent-os',tool};
-          else if(name==='ask_permission'){denied=true;return;}
-          if(!item)return;
+          else {if(name==='ask_permission')denied=true;item={type:'genericToolCall',name};}
           item={...item,id:key};items.set(key,item);notify('item/started',{item:{...item,status:'inProgress'}});
         }
         if(s.state==='DONE'){
-          items.delete(key);if(s.tool_info?.error)denied=true;
+          items.delete(key);finished.add(key);if(s.tool_info?.error)denied=true;
           notify('item/completed',{item:{...item,status:s.tool_info?.error?'failed':'completed'}});
         }
       }else if(m.event==='result'){
         const r=m.result;
         if(!actual||r?.conversation_id!==actual||!['SUCCESS','ERROR','CANCELED','INTERRUPTED','INVALID','WAITING'].includes(r.status))throw Error('Invalid Antigravity result');
         terminal=r.status==='SUCCESS'&&!denied?'completed':'failed';
+        // Result totals overlap per-step usage; resumed session totals may also include earlier turns.
+        if(!usageSeen&&!threadId)reportUsage(r.usage,'result');
       }else throw Error('Unknown Antigravity event');
     };
     const child=this.child=this.launcher(antigravityArgs(threadId,this.model));let timer;

@@ -12,9 +12,14 @@ function commandLabel(command){
   if(/^(?:npm (?:test|ci|run (?:test|typecheck|lint|build|check))|pnpm (?:test|install|run (?:test|typecheck|lint|build|check))|git (?:status|diff|log|fetch|push|pull)|node --test|pytest|cargo (?:test|check|build))$/.test(cmd))return cmd;
   return 'Shell command';
 }
-export function telemetryNormalizer({sessionId,executionId,knownMcpTools=[]}){
-  let sequence=0;const known=new Set(knownMcpTools);
-  return ({method,params:p}={})=>{
+const counters=['inputTokens','cachedInputTokens','cacheWriteInputTokens','outputTokens','reasoningOutputTokens','totalTokens'];
+const counts=t=>Object.fromEntries(counters.flatMap(k=>integer(t?.[k])===undefined?[]:[[k,t[k]]]));
+const toolLabels=new Set(['Read','Grep','Glob','WebSearch','WebFetch','Task','Agent','TodoWrite','Skill','AskUserQuestion','view_file','list_dir','grep_search','find_by_name','search_web','read_url_content','browser_subagent','ask_permission']);
+const nativeLabels={dynamicToolCall:'Dynamic tool',webSearch:'Web search',collabAgentToolCall:'Agent tool',imageView:'Image view',imageGeneration:'Image generation',contextCompaction:'Context compaction'};
+export function telemetryNormalizer({sessionId,executionId,knownMcpTools=[],runtime='codex',model,previousUsage,resumed=false}){
+  let sequence=0, baseline=previousUsage?.counts, baselineThread=previousUsage?.threadId;
+  const known=new Set(knownMcpTools), seen=new Set();
+  const normalize= ({method,params:p}={})=>{
     const threadId=cleanId(p?.threadId),turnId=cleanId(p?.turnId??p?.turn?.id);
     if(!threadId)return null;
     let kind,payload,itemId;
@@ -30,14 +35,33 @@ export function telemetryNormalizer({sessionId,executionId,knownMcpTools=[]}){
         payload={summary:known.has(tool)?tool:'MCP tool',state:status(i.status),durationMs:integer(i.durationMs)};
       }else if(i.type==='fileChange'){
         kind=`runtime.file.${suffix}`;payload={state:status(i.status),fileCount:Array.isArray(i.changes)?i.changes.length:undefined};
+      }else if(i.type==='genericToolCall'||Object.hasOwn(nativeLabels,i.type)){
+        kind=`runtime.tool.${suffix}`;payload={summary:toolLabels.has(i.name)?i.name:nativeLabels[i.type]??'Tool',state:status(i.status),durationMs:integer(i.durationMs)};
       }else return null;
     }else if(method==='thread/tokenUsage/updated'){
-      kind='runtime.usage.updated';const t=p.tokenUsage?.total;
-      if(!t||!turnId)return null;payload=Object.fromEntries(['inputTokens','cachedInputTokens','outputTokens','totalTokens'].map(k=>[k,integer(t[k])]));
+      kind='runtime.usage.updated';if(!turnId)return null;
+      const total=counts(p.tokenUsage?.total),last=counts(p.tokenUsage?.last);
+      if(!Object.keys(total).length)return null;
+      let delta;
+      if(runtime==='codex'){
+        const prior=baselineThread===threadId?baseline:undefined;
+        if(prior&&Object.entries(total).every(([k,v])=>prior[k]===undefined||v>=prior[k])){
+          delta=Object.fromEntries(Object.entries(total).flatMap(([k,v])=>prior[k]===undefined?(last[k]===undefined?[]:[[k,last[k]]]):[[k,v-prior[k]]]));
+        }else delta=prior||resumed?last:total;
+        baseline=total;baselineThread=threadId;
+      }else delta=total;
+      if(!Object.values(delta).some(v=>v>0))return null;
+      const usageId=cleanId(p.usageId)??turnId;
+      if(runtime!=='codex'&&seen.has(usageId))return null;
+      seen.add(usageId);
+      payload={...delta,runtime,model:cleanId(model??p.model)};
+      
     }else return null;
     const clean=Object.fromEntries(Object.entries(payload).filter(([,v])=>v!==undefined));
     const key=kind==='runtime.usage.updated'?++sequence:'';
     const eventId=createHash('sha256').update(JSON.stringify([executionId,kind,threadId,turnId,itemId,key])).digest('hex');
     return {eventId,sessionId,executionId,threadId,turnId,itemId,kind,payload:clean};
   };
+  normalize.usageSnapshot=()=>baselineThread?{threadId:baselineThread,counts:baseline}:undefined;
+  return normalize;
 }

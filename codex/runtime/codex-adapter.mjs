@@ -1,8 +1,18 @@
 import {LocalProvider} from './local-provider.mjs';
 // Provider-neutral operation -> Codex App Server adapter. The prompt is built
 // from authorized control-plane task context. Agent OS need not know thread IDs.
+const approvedTools=[
+  'get_workspace','get_agent_os_skill','get_knowledge_graph_skill','accept_delegated_task',
+  'get_task_delegation','list_projects','get_project','list_plans','get_plan','ready_tasks',
+  'check_assignment','check_lease','set_criterion','set_status','ask_question','request_intervention',
+  'get_messages','ack_message','list_task_events','ack_task_event','wait_for_answer','wait_for_approval',
+  'acknowledge_approval','set_task_wake_policy','unassign_task','release_task','get_git_proxy_access',
+  'subscribe','query_knowledge','query_knowledge_cypher','list_knowledge_types','get_knowledge',
+  'put_knowledge','archive_knowledge','list_acceptance_criteria','validate_cel',
+].map(name=>'agent-os/'+name);
+
 export class CodexAdapter {
-  constructor({root,image,runtimeVersion='codex-0.175.0',selectImage,environmentId,knownMcpTools=[],prepare,available,createProvider=options=>new LocalProvider(options)}){Object.assign(this,{root,image,runtimeVersion,selectImage,environmentId,knownMcpTools,prepare,available,createProvider});}
+  constructor({root,image,runtimeVersion='codex-0.175.0',selectImage,environmentId,knownMcpTools=approvedTools,prepare,available,createProvider=options=>new LocalProvider(options)}){Object.assign(this,{root,image,runtimeVersion,selectImage,environmentId,knownMcpTools,prepare,available,createProvider});}
   async execute(job,{emit}){
     if(job.environmentId!==this.environmentId)throw Error('environment mismatch');
     // Explicit, trusted bootstrap is required. Never run a model with a missing

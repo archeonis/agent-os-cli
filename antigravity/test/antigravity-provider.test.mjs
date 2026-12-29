@@ -33,3 +33,16 @@ test('container mounts the isolated task and credential directories only',()=>{
     assert.ok(args.includes('/tmp/auth:/agy-auth:rw'));assert.ok(args.includes('/tmp/task:/agy-state:rw'));assert.ok(args.includes('--read-only'));assert.ok(!args.some(x=>x.includes('docker.sock')||x.includes('DBUS_SESSION_BUS_ADDRESS')));
   }
 });
+test('Antigravity forwards native per-step usage once and generic tools, not overlapping result totals',async()=>{
+ const step=(index,extra)=>({event:'step_update',step_update:{conversation_id:conversation,step_index:index,state:'DONE',step_type:'agent_response',...extra}});
+ const u={input_tokens:278,output_tokens:4,thinking_tokens:1,cache_read_tokens:30214,total_tokens:282};
+ const a=step(3,{usage:u}), b=step(4,{step_type:'tool',tool_name:'view_file',tool_info:{parameters:{path:'PRIVATE'}}});
+ const {telemetryNormalizer}=await import('../../shared/runtime/telemetry.mjs'),normalize=telemetryNormalizer({sessionId:id,executionId:id,runtime:'antigravity',resumed:true}),events=[];
+ const s=new AntigravityStream({launcher:()=>fake([init,a,a,b,{...result,result:{...result.result,usage:u}}])});
+ s.on('notification',n=>{const e=normalize(n);if(e)events.push(e);});
+ await s.openThread({threadId:conversation});await s.turn({threadId:conversation,input:[{text:'test'}]});await s.close();
+ assert.equal(events.filter(e=>e.kind==='runtime.usage.updated').length,1);
+ assert.equal(events.find(e=>e.kind==='runtime.usage.updated').payload.totalTokens,282);
+ assert.equal(events.find(e=>e.kind==='runtime.tool.completed').payload.summary,'view_file');
+ assert.doesNotMatch(JSON.stringify(events),/PRIVATE/);
+});

@@ -32,13 +32,17 @@ export class ClaudeStream extends EventEmitter{
       if(m.type==='system'&&m.subtype==='init'){
         if(initialized||m.session_id!==threadId||this.model&&m.model&&m.model!==this.model)throw Error('invalid Claude init');
         if(!Array.isArray(m.mcp_servers)||!m.mcp_servers.some(s=>s.name==='agent_os'&&s.status==='connected'))throw Error('Agent OS MCP not connected');
-        initialized=true;notify('turn/started',{turn:{id:turnId,status:'inProgress'}});
+        this.actualModel=m.model;initialized=true;notify('turn/started',{turn:{id:turnId,status:'inProgress'}});
       }else if(m.type==='result'){
         if(!initialized||terminal||m.session_id!==threadId||typeof m.is_error!=='boolean')throw Error('invalid Claude result');
         if(m.subtype==='success'&&m.is_error===false)terminal='completed';
         else if(m.is_error===true)terminal='failed';
         else throw Error('unrecognized Claude result');
-        if(m.usage){const u=m.usage;notify('thread/tokenUsage/updated',{tokenUsage:{total:{inputTokens:u.input_tokens,cachedInputTokens:u.cache_read_input_tokens,outputTokens:u.output_tokens}}});}
+        if(m.usage){const u=m.usage;
+          const valid=n=>Number.isSafeInteger(n)&&n>=0;
+          const input=[u.input_tokens,u.cache_read_input_tokens??0,u.cache_creation_input_tokens??0];
+          const inputTokens=input.every(valid)&&valid(input.reduce((a,b)=>a+b,0))?input.reduce((a,b)=>a+b,0):undefined;
+          notify('thread/tokenUsage/updated',{model:this.actualModel,tokenUsage:{total:{inputTokens,cachedInputTokens:u.cache_read_input_tokens,cacheWriteInputTokens:u.cache_creation_input_tokens,outputTokens:u.output_tokens,totalTokens:valid(inputTokens)&&valid(u.output_tokens)?inputTokens+u.output_tokens:undefined}}});}
       }else if(initialized&&!terminal&&m.type==='assistant'){
         for(const c of m.message?.content??[]){
           if(c.type!=='tool_use'||typeof c.id!=='string'||items.has(c.id))continue;
@@ -46,6 +50,7 @@ export class ClaudeStream extends EventEmitter{
           if(c.name==='Bash')item={type:'commandExecution',command:c.input?.command};
           else if(['Write','Edit','MultiEdit','NotebookEdit'].includes(c.name))item={type:'fileChange',changes:[{}]};
           else if(typeof c.name==='string'&&c.name.startsWith('mcp__agent_os__'))item={type:'mcpToolCall',server:'agent-os',tool:c.name.slice('mcp__agent_os__'.length)};
+          else item={type:'genericToolCall',name:c.name};
           if(item){item={...item,id:c.id};items.set(c.id,item);notify('item/started',{item:{...item,status:'inProgress'}});}
         }
       }else if(initialized&&!terminal&&m.type==='user'){

@@ -150,9 +150,9 @@ export class LocalProvider {
       }
       const executionId=randomUUID();const state={sessionId,runtimeVersion:this.runtimeVersion,image:this.image,threadId:previous?.threadId??null,generation:(previous?.generation??0)+1,phase:'starting',operationId,executionId,receipts};
       await writeState(p.statePath,state);
-      let server,deliveryFailure=false;let chain=Promise.resolve();
+      let server,deliveryFailure=false,turnIssued=false;let chain=Promise.resolve();
       const emit=event=>{chain=chain.then(()=>this.onEvent(event)).catch(()=>{deliveryFailure=true;});};
-      const normalize=telemetryNormalizer({sessionId,executionId,knownMcpTools:this.knownMcpTools});
+      const normalize=telemetryNormalizer({sessionId,executionId,knownMcpTools:this.knownMcpTools,runtime:this.runtime,model:this.model,previousUsage:previous?.usageBaseline,resumed:!!previous?.threadId});
       try{
         const config=['cli_auth_credentials_store="file"','developer_instructions='+JSON.stringify("You are a task agent supervised by Agent OS. Use the Agent OS MCP tools as the authoritative source for task context, assignment, plan dependencies, acceptance criteria, project knowledge, communication and progress. Read the current skill and task delegation before starting. Never invent completion evidence. Report progress and evidence through Agent OS and request human intervention when blocked or approval is needed. Use the Agent OS Git proxy when provided. Respect the assigned task and the container boundary; do not request host credentials or modify host configuration. Preserve session continuity and follow the current Agent OS skill over this general guidance."),...(mcp?[
           'mcp_servers.agent-os.url='+JSON.stringify(mcp.url),
@@ -165,19 +165,19 @@ export class LocalProvider {
           env:{...hostEnv(),...(mcp?{AGENT_OS_MCP_TOKEN:mcp.token,...(this.runtime==='antigravity'?{AGENT_OS_MCP_URL:mcp.url}:{})}:{}),
             ...(this.runtime==='claude'?{CLAUDE_CODE_OAUTH_TOKEN:this.subscriptionToken}:{})},shell:false});
         server=this.createServer({config,launcher,mcp});
-        server.on('notification',message=>{const event=normalize(message);if(event)emit(event);});
+        server.on('notification',message=>{if(!turnIssued&&message.method==='thread/tokenUsage/updated')return;const event=normalize(message);if(event)emit(event);});
         await server.initialize();
         state.threadId=await server.openThread({threadId:state.threadId,cwd:'/workspace',approvalPolicy:'on-request',sandbox:'workspace-write',...(this.model?{model:this.model}:{})});
         // Persist the provider-confirmed thread before issuing a turn. Never
         // replace a missing resumed thread with a newly created conversation.
         state.phase='running';await writeState(p.statePath,state);
-        const result=await server.turn({threadId:state.threadId,input,timeoutMs,goal});
+        turnIssued=true;const result=await server.turn({threadId:state.threadId,input,timeoutMs,goal});
         if(this.runtime==='antigravity'){if(!id(result.threadId)||state.threadId&&state.threadId!==result.threadId)throw Error('Antigravity conversation mismatch');state.threadId=result.threadId;}
         // Stop the actual container before marking the session reusable.
         await server.close();await this.#noContainer(p.name);await chain;
         if(deliveryFailure)throw new Error('telemetry delivery incomplete');
         const receipt={threadId:state.threadId,executionId,generation:state.generation,...result};
-        state.phase='idle';state.receipts[operationId]={inputDigest,result:receipt};
+        state.usageBaseline=normalize.usageSnapshot();state.phase='idle';state.receipts[operationId]={inputDigest,result:receipt};
         await writeState(p.statePath,state);return receipt;
       }catch(e){
         await server?.close().catch(()=>{});await chain;

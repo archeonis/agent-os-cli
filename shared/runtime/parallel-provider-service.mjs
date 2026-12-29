@@ -12,13 +12,17 @@ export class ParallelProviderService extends ProviderService {
     super(options);
     if(this.environmentId!=='host')throw Error('Host required');
     this.operations=new OperationJournal(options.journalPath+'.d');
-    this.maxConcurrency=1;this.executions=new Set();
+    this.maxConcurrency=1;this.executions=new Set();this.eventSent=new Map();
   }
   async init(){await this.operations.init();await this.operations.importLegacy(this.journalPath);}
   ready(){
     if(this.authenticated&&!this.stopping&&!this.pendingOffer)this.send({type:'ready'});
   }
-  receipts(){if(this.authenticated)for(const r of this.operations.receipts)this.send({type:'receipt',operationId:r.operationId,result:r.receipt});}
+  receipts(){if(this.authenticated)for(const r of this.operations.records.values()){
+    const event=r.events?.[0];
+    if(event){const last=this.eventSent.get(r.operationId);if(last?.id!==event.eventId||Date.now()-last.at>=this.heartbeatMs){this.eventSent.set(r.operationId,{id:event.eventId,at:Date.now()});this.send({type:'event',operationId:r.operationId,event});}}
+    else if(r.phase==='receipt')this.send({type:'receipt',operationId:r.operationId,result:r.receipt});
+  }}
   async message(raw){
     if(typeof raw!=='string'||Buffer.byteLength(raw)>maxFrame)throw Error('invalid frame');
     const m=JSON.parse(raw);
@@ -31,6 +35,7 @@ export class ParallelProviderService extends ProviderService {
     if(m.type==='ping'){this.send({type:'pong'});return;}
     if(m.type==='pong'){this.lastPong=Date.now();return;}
     if(m.type==='capacity'){if(!capacity(m.maxConcurrency))throw Error('invalid capacity');this.maxConcurrency=m.maxConcurrency;return;}
+    if(m.type==='event_ack'){if(await this.operations.acknowledgeEvent(m.operationId,m.eventId)){this.eventSent.delete(m.operationId);this.receipts();}return;}
     if(m.type==='receipt_ack'){if(await this.operations.acknowledge(m.operationId))this.ready();return;}
     if(m.type==='offer'){
       if(!uuid(m.operationId)||!uuid(m.sessionId)||this.pendingOffer||this.stopping||this.operations.pendingIds.length>=this.maxConcurrency)return;
@@ -56,7 +61,7 @@ export class ParallelProviderService extends ProviderService {
   async execute(job){
     let result;
     try{
-      const r=await this.adapter.execute(job,{onRouted:()=>this.ready(),emit:event=>{if(this.authenticated)this.send({type:'event',operationId:job.operationId,event:{eventId:event.eventId,sessionId:event.sessionId,kind:event.kind,payload:event.payload}});}});
+      const r=await this.adapter.execute(job,{onRouted:()=>this.ready(),emit:async event=>{await this.operations.appendEvent(job.operationId,{eventId:event.eventId,sessionId:event.sessionId,kind:event.kind,payload:event.payload});this.receipts();}});
       if(!['completed','failed','interrupted','uncertain'].includes(r?.status))throw Error('invalid adapter outcome');
       result={status:r.status,...(typeof r.code==='string'&&/^[A-Z_]{1,60}$/.test(r.code)?{code:r.code}:{})};
     }catch{result={status:'uncertain',code:'EXECUTION_UNCERTAIN'};}
@@ -65,7 +70,7 @@ export class ParallelProviderService extends ProviderService {
   }
   async connectOnce(){
     if(this.stopping)return;
-    const ws=this.websocket(this.url);this.ws=ws;this.authenticated=false;this.pendingOffer=null;
+    const ws=this.websocket(this.url);this.ws=ws;this.authenticated=false;this.pendingOffer=null;this.eventSent.clear();
     await new Promise(resolve=>{
       let timer,chain=Promise.resolve(),connected=false;
       const safeClose=()=>{try{ws.close();}catch{}};

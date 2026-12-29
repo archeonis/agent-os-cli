@@ -53,13 +53,26 @@ export class OperationJournal {
       [...this.records.values()].some(r=>r.sessionId===sessionId))throw Error('Duplicate operation or session');
     await this.#save({operationId,sessionId,phase:'executing'});
   });}
+  appendEvent(operationId,event){return this.#serialize(async()=>{
+    const r=this.records.get(operationId);
+    if(r?.phase!=='executing')throw Error('Operation not executing');
+    const events=r.events??[];
+    if(events.some(e=>e.eventId===event.eventId))return;
+    if(events.length>=10000)throw Error('Telemetry journal capacity reached');
+    await this.#save({...r,events:[...events,event]});
+  });}
+  acknowledgeEvent(operationId,eventId){return this.#serialize(async()=>{
+    const r=this.records.get(operationId);
+    if(!r?.events?.some(e=>e.eventId===eventId))return false;
+    await this.#save({...r,events:r.events.filter(e=>e.eventId!==eventId)});return true;
+  });}
   complete(operationId,receipt){return this.#serialize(async()=>{
     const current=this.records.get(operationId);
     if(current?.phase!=='executing')throw Error('Operation not executing');
     await this.#save({...current,phase:'receipt',receipt});
   });}
   acknowledge(operationId){return this.#serialize(async()=>{
-    if(this.records.get(operationId)?.phase!=='receipt')return false;
+    if(this.records.get(operationId)?.phase!=='receipt'||this.records.get(operationId)?.events?.length)return false;
     await rm(join(this.root,operationId+'.json'));await syncDirectory(this.root);
     this.records.delete(operationId);return true;
   });}
