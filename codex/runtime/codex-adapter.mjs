@@ -12,13 +12,13 @@ export class CodexAdapter {
     if(job.kind==='stop')return {status:'failed',code:'STOP_REQUIRES_SAFE_BOUNDARY'};
     if(!this.prepare) return {status:'failed',code:'BOOTSTRAP_NOT_CONFIGURED'};
     const selected=await this.selectImage?.(job)??{image:this.image,runtimeVersion:this.runtimeVersion};
-    const provider=this.createProvider({root:this.root,image:selected.image,runtimeVersion:selected.runtimeVersion,knownMcpTools:this.knownMcpTools,onEvent:async event=>emit(event)});
+    const provider=this.createProvider({root:this.root,image:selected.image,runtimeVersion:selected.runtimeVersion,model:job.model,knownMcpTools:this.knownMcpTools,onEvent:async event=>emit(event)});
     const prepared=await this.prepare(job);
     if(!prepared?.authorized)return {status:'failed',code:'BOOTSTRAP_NOT_AUTHORIZED'};
     let safe=false;
     try{
       const input=[{type:'text',text:job.prompt}];
-      const result=await provider.run({sessionId:job.sessionId,operationId:job.operationId,input,mcp:prepared.mcp});safe=true;return {status:result.status};
+      const result=await provider.run({sessionId:job.sessionId,operationId:job.operationId,input,mcp:prepared.mcp,goal:job.goal});safe=true;return {status:result.status};
     }finally{await prepared.release?.({safe});}
   }
 }

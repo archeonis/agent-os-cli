@@ -8,12 +8,12 @@ const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const root=fileURLToPath(new URL('../../',import.meta.url));
 export function serviceSpec(runtime,id,{home=homedir(),uid=process.getuid(),platform=process.platform}={}){
   if(!['linux','darwin'].includes(platform))throw Error('Agent OS requires Linux or macOS');
-  if(runtime!=='codex'&&(!['claude','antigravity'].includes(runtime)||!idPattern.test(id??'')))throw Error('Invalid provider');
-  const codex=runtime==='codex';
-  const unit=codex?'agent-os-provider.service':`agent-os-${runtime}-provider@${id}.service`;
-  const label=codex?'dev.archeonis.agent-os.codex':`dev.archeonis.agent-os.${runtime}.${id}`;
-  const config=join(home,'.config',codex?'agent-os-provider':`agent-os-${runtime}-provider`,...(codex?[]:[id]));
-  const lib=join(home,'.local','lib',codex?'agent-os-provider':`agent-os-${runtime}-provider`,...(codex?[]:[id]));
+  if(!['codex','host'].includes(runtime)&&(!['claude','antigravity'].includes(runtime)||!idPattern.test(id??'')))throw Error('Invalid provider');
+  const codex=runtime==='codex',host=runtime==='host',single=codex||host;
+  const unit=host?'agent-os-host-provider.service':codex?'agent-os-provider.service':`agent-os-${runtime}-provider@${id}.service`;
+  const label=host?'dev.archeonis.agent-os.host':codex?'dev.archeonis.agent-os.codex':`dev.archeonis.agent-os.${runtime}.${id}`;
+  const config=join(home,'.config',codex?'agent-os-provider':`agent-os-${runtime}-provider`,...(single?[]:[id]));
+  const lib=join(home,'.local','lib',codex?'agent-os-provider':`agent-os-${runtime}-provider`,...(single?[]:[id]));
   const log=join(config,'provider.log');
   const plist=join(home,'Library','LaunchAgents',label+'.plist');
   return {runtime,id,platform,unit,label,config,lib,log,plist,domain:`gui/${uid}`,target:`gui/${uid}/${label}`,entry:join(lib,runtime,'runtime',codex?'provider-service-entry.mjs':`${runtime}-service-entry.mjs`)};
@@ -59,7 +59,7 @@ export function manageService(action,runtime,id,{platform=process.platform,home=
   if(action==='install'){
     if(active())throw Error('Finish active tasks and stop the provider before replacing service files');
     privateDirectory(s.config);privateDirectory(s.lib);
-    for(const relative of [s.runtime+'/runtime','shared/runtime']){
+    for(const relative of [...(runtime==='host'?['host/runtime','codex/runtime','claude/runtime','antigravity/runtime']:[s.runtime+'/runtime']),'shared/runtime']){
       const from=join(source,relative),to=join(s.lib,relative);privateDirectory(to);
       for(const name of readdirSync(from).filter(n=>n.endsWith('.mjs')||n==='agent-os-flock')){
         const f=join(to,name);copyFileSync(join(from,name),f);chmodSync(f,name==='agent-os-flock'?0o755:0o644);
@@ -67,7 +67,7 @@ export function manageService(action,runtime,id,{platform=process.platform,home=
     }
     if(linux){
       const units=join(home,'.config','systemd','user');mkdirSync(units,{recursive:true,mode:0o700});
-      const name=runtime==='codex'?s.unit:`agent-os-${runtime}-provider@.service`;
+      const name=['codex','host'].includes(runtime)?s.unit:`agent-os-${runtime}-provider@.service`;
       writeFileSync(join(units,name),linuxUnit(readFileSync(join(source,runtime,'systemd',name),'utf8'),node,path),{mode:0o644});
       ctl(['daemon-reload']);
     }else{

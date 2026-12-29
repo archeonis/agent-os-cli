@@ -71,14 +71,14 @@ export function podmanArgs({engine='podman',rootless=false,name,workspace,codexH
 }
 
 export class LocalProvider {
-  constructor({root,image,podman='podman',runtimeVersion='codex-0.175.0',runtime='codex',subscriptionToken,authRoot,loginProfile,createServer,engine=process.env.AGENT_OS_CONTAINER_ENGINE??'podman',resources={},selinux=selinuxEnabled(),spawnProcess=spawn,runPodman=runExit,onEvent=async()=>{},knownMcpTools=[]}){
+  constructor({root,image,podman='podman',runtimeVersion='codex-0.175.0',model,runtime='codex',subscriptionToken,authRoot,loginProfile,createServer,engine=process.env.AGENT_OS_CONTAINER_ENGINE??'podman',resources={},selinux=selinuxEnabled(),spawnProcess=spawn,runPodman=runExit,onEvent=async()=>{},knownMcpTools=[]}){
     this.root=resolve(root);if(!imageRef(image))throw new Error('invalid image reference');
     if(!['codex','claude','antigravity'].includes(runtime)||runtime==='claude'&&(typeof subscriptionToken!=='string'||!/^sk-ant-oat[0-9]+-[A-Za-z0-9_-]{20,}$/.test(subscriptionToken)))throw Error('Claude subscription setup token required');
     if(runtime==='antigravity'&&(!authRoot||!loginProfile))throw Error('Managed Antigravity login required');
     if(typeof createServer!=='function')throw Error('runtime session factory required');
     if(!['podman','docker'].includes(engine))throw Error('Invalid configured engine');
     const engineInfo=engine==='docker'?detectEngine('docker'):(process.platform==='darwin'&&spawnProcess===spawn&&runPodman===runExit?detectEngine('podman'):{name:'podman',rootless:true});
-    Object.assign(this,{image,podman:engine==='docker'?'docker':podman,engine,engineInfo,runtimeVersion,runtime,subscriptionToken,authRoot,loginProfile,createServer,resources,selinux,spawnProcess,runPodman,onEvent,knownMcpTools});
+    Object.assign(this,{image,model,podman:engine==='docker'?'docker':podman,engine,engineInfo,runtimeVersion,runtime,subscriptionToken,authRoot,loginProfile,createServer,resources,selinux,spawnProcess,runPodman,onEvent,knownMcpTools});
   }
   async #session(sessionId){
     if(!id(sessionId))throw new Error('invalid session ID');
@@ -124,7 +124,7 @@ export class LocalProvider {
       if(code!==0)throw new Error(`Codex device login exited with status ${code??'unknown'}; check the terminal output and ChatGPT device-code settings`);
     });
   }
-  async run({sessionId,operationId,input,timeoutMs,mcp,kind}){
+  async run({sessionId,operationId,input,timeoutMs,mcp,kind,goal}){
     if(mcp!==undefined){
       const u=new URL(mcp.url);
       if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/mcp'||!/^[A-Za-z0-9_-]{122}$/.test(mcp.token)||!mcp.token.startsWith('rp1_'))throw Error('invalid MCP operation credential');
@@ -167,11 +167,11 @@ export class LocalProvider {
         server=this.createServer({config,launcher,mcp});
         server.on('notification',message=>{const event=normalize(message);if(event)emit(event);});
         await server.initialize();
-        state.threadId=await server.openThread({threadId:state.threadId,cwd:'/workspace',approvalPolicy:'on-request',sandbox:'workspace-write'});
+        state.threadId=await server.openThread({threadId:state.threadId,cwd:'/workspace',approvalPolicy:'on-request',sandbox:'workspace-write',...(this.model?{model:this.model}:{})});
         // Persist the provider-confirmed thread before issuing a turn. Never
         // replace a missing resumed thread with a newly created conversation.
         state.phase='running';await writeState(p.statePath,state);
-        const result=await server.turn({threadId:state.threadId,input,timeoutMs});
+        const result=await server.turn({threadId:state.threadId,input,timeoutMs,goal});
         if(this.runtime==='antigravity'){if(!id(result.threadId)||state.threadId&&state.threadId!==result.threadId)throw Error('Antigravity conversation mismatch');state.threadId=result.threadId;}
         // Stop the actual container before marking the session reusable.
         await server.close();await this.#noContainer(p.name);await chain;

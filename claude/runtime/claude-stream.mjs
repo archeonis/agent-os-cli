@@ -4,12 +4,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const MAX_LINE=16*1024*1024;
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
-export function claudeArgs({threadId,resume,mcp,native=false}){
+export function claudeArgs({threadId,resume,mcp,native=false,model}){
   if(!uuid(threadId)||!mcp)throw Error('Claude session and scoped MCP configuration required');
   const config={mcpServers:{agent_os:{type:'http',url:mcp.url,headers:{Authorization:'Bearer ${AGENT_OS_MCP_TOKEN}'}}}};
   return ['-p','--verbose','--output-format','stream-json','--strict-mcp-config','--mcp-config',JSON.stringify(config),
     '--setting-sources','','--append-system-prompt-file','/opt/agent-os/system-prompt.txt', ...(native?['--settings',JSON.stringify({sandbox:{enabled:true,failIfUnavailable:true,allowUnsandboxedCommands:false}})]:[]), '--permission-mode','acceptEdits','--allowedTools','Bash,mcp__agent_os__*',
-    resume?'--resume':'--session-id',threadId];
+    ...(model?['--model',model]:[]),resume?'--resume':'--session-id',threadId];
 }
 
 // Adapt the official Claude CLI stream to the local provider's normalized
@@ -17,9 +17,9 @@ export function claudeArgs({threadId,resume,mcp,native=false}){
 export class ClaudeStream extends EventEmitter{
   constructor({launcher,mcp,native=false}){super();this.launcher=launcher;this.mcp=mcp;this.native=native;}
   async initialize(){}
-  async openThread({threadId}){
+  async openThread({threadId,model}){
     if(threadId!=null&&!uuid(threadId))throw Error('invalid Claude session identity');
-    this.resume=!!threadId;this.threadId=threadId??randomUUID();return this.threadId;
+    this.model=model;this.resume=!!threadId;this.threadId=threadId??randomUUID();return this.threadId;
   }
   async turn({threadId,input,timeoutMs=30*60_000}){
     if(threadId!==this.threadId||this.child)throw Error('invalid Claude session');
@@ -30,7 +30,7 @@ export class ClaudeStream extends EventEmitter{
       if(!m||typeof m!=='object')throw Error('invalid event');
       if(m.session_id!==undefined&&m.session_id!==threadId)throw Error('Claude session identity mismatch');
       if(m.type==='system'&&m.subtype==='init'){
-        if(initialized||m.session_id!==threadId)throw Error('invalid Claude init');
+        if(initialized||m.session_id!==threadId||this.model&&m.model&&m.model!==this.model)throw Error('invalid Claude init');
         if(!Array.isArray(m.mcp_servers)||!m.mcp_servers.some(s=>s.name==='agent_os'&&s.status==='connected'))throw Error('Agent OS MCP not connected');
         initialized=true;notify('turn/started',{turn:{id:turnId,status:'inProgress'}});
       }else if(m.type==='result'){
@@ -55,7 +55,7 @@ export class ClaudeStream extends EventEmitter{
         }
       }
     };
-    const child=this.child=this.launcher(claudeArgs({threadId,resume:this.resume,mcp:this.mcp,native:this.native}));
+    const child=this.child=this.launcher(claudeArgs({threadId,resume:this.resume,mcp:this.mcp,native:this.native,model:this.model}));
     child.stderr.resume();child.stdin.on('error',()=>{protocolError=true;});
     child.stdout.on('data',chunk=>{
       if(protocolError)return;

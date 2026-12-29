@@ -73,11 +73,12 @@ export class AppServer extends EventEmitter {
     if ('ephemeral' in params || 'path' in params || 'history' in params) throw new Error('unsupported thread overrides');
     const result=await this.request(threadId?'thread/resume':'thread/start',threadId?{...params,threadId,cwd,excludeTurns:true}:{...params,cwd,ephemeral:false});
     const actual=result?.thread?.id;
+    if(params.model&&result?.model&&result.model!==params.model)throw Error("Codex selected an unexpected model");
     if(typeof actual!=='string'||!actual||(threadId&&actual!==threadId)) throw new Error('thread identity mismatch');
     return actual;
   }
   /** Wait for a matching completion, including events that race the start RPC. */
-  async turn({threadId, input, timeoutMs=30*60_000}) {
+  async turn({threadId, input, timeoutMs=30*60_000,goal}) {
     const completions=new Map(); let turnId; let finish, fail; let timer;
     const waiting=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
     // Avoid unhandled rejection while awaiting the initial RPC response.
@@ -91,9 +92,16 @@ export class AppServer extends EventEmitter {
     this.on('notification',onNotification); this.on('closed',onClose);
     timer=setTimeout(()=>fail(new Error('turn timed out; completion uncertain')),timeoutMs);
     try {
+      // Query before the wake turn; activate only an existing paused goal
+      // after the wake prompt is submitted, never create a new objective.
+      let paused=false;
+      if(goal?.action==='resume-existing'){
+        try{const current=await this.request('thread/goal/get',{threadId});paused=current?.goal?.status==='paused';}catch{/* older runtime: ordinary session resume */}
+      }
       const response=await this.request('turn/start',{threadId,input},{timeoutMs:Math.min(timeoutMs,this.#timeout)});
       turnId=response?.turn?.id;
       if(typeof turnId!=='string'||!turnId)throw new Error('turn identity missing');
+      if(paused&&!completions.has(turnId))await this.request('thread/goal/set',{threadId,status:'active'});
       if(completions.has(turnId))finish(completions.get(turnId));
       const status=await waiting;
       if(!['completed','failed','interrupted'].includes(status))throw new Error('unknown terminal turn state');

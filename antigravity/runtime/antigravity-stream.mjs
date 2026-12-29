@@ -4,15 +4,15 @@ import {setTimeout as delay} from 'node:timers/promises';
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 const maxLine=16*1024*1024;
 // Only the vendor's explicit conversation ID is accepted, never --continue.
-export function antigravityArgs(threadId){
+export function antigravityArgs(threadId,model){
   if(threadId!=null&&!uuid(threadId))throw Error('Invalid Antigravity conversation');
-  return ['task','--input-format','stream-json','--output-format','stream-json','--mode','auto',...(threadId?['--conversation',threadId]:[])];
+  return ['task','--input-format','stream-json','--output-format','stream-json','--mode','auto',...(model?['--model',model]:[]),...(threadId?['--conversation',threadId]:[])];
 }
 const mcpName=s=>typeof s==='string'?/^(?:mcp__agent_os__|mcp_agent_os_|agent_os\/|agent_os__)([a-z][a-z0-9_]*)$/.exec(s)?.[1]:undefined;
 export class AntigravityStream extends EventEmitter{
   constructor({launcher}){super();this.launcher=launcher;}
   async initialize(){}
-  async openThread({threadId}){if(threadId!=null&&!uuid(threadId))throw Error('Invalid Antigravity conversation');this.threadId=threadId??null;return this.threadId;}
+  async openThread({threadId,model}){if(threadId!=null&&!uuid(threadId))throw Error('Invalid Antigravity conversation');this.model=model;this.threadId=threadId??null;return this.threadId;}
   async turn({threadId,input,timeoutMs=30*60_000}){
     if(threadId!==this.threadId||this.child)throw Error('Invalid Antigravity turn');
     const turnId=randomUUID(),items=new Map();let actual,terminal,buffer=Buffer.alloc(0),protocolError=false,denied=false;
@@ -46,7 +46,7 @@ export class AntigravityStream extends EventEmitter{
         terminal=r.status==='SUCCESS'&&!denied?'completed':'failed';
       }else throw Error('Unknown Antigravity event');
     };
-    const child=this.child=this.launcher(antigravityArgs(threadId));let timer;
+    const child=this.child=this.launcher(antigravityArgs(threadId,this.model));let timer;
     child.stderr.on('data',chunk=>{if(/soft.denied|requires approval|permission denied/i.test(chunk.toString()))denied=true;});
     child.stdin.on('error',()=>{protocolError=true;});
     child.stdout.on('data',chunk=>{

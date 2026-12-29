@@ -69,9 +69,9 @@ export class ProviderService {
       let timer,chain=Promise.resolve(),connected=false;
       const safeClose=()=>{try{ws.close();}catch{}};
       const deadline=setTimeout(safeClose,15_000);
-      ws.addEventListener('open',()=>{
-        connected=true;this.send({type:'hello',protocol:1,providerId:this.providerId,environmentId:this.environmentId,token:this.token,pendingOperationId:this.journal?.operationId??null});
-        timer=setInterval(()=>{if(this.authenticated){if(Date.now()-this.lastPong>this.heartbeatMs*3)safeClose();else this.send({type:'ping'});}},this.heartbeatMs);timer.unref?.();
+      ws.addEventListener('open',async()=>{
+        connected=true;try{const models=this.environmentId==='host'?await this.adapter.models():undefined;this.send({type:'hello',protocol:1,providerId:this.providerId,environmentId:this.environmentId,token:this.token,pendingOperationId:this.journal?.operationId??null,...(models?{models}:{})});}catch{safeClose();return;}
+        timer=setInterval(()=>{if(this.authenticated){if(Date.now()-this.lastPong>this.heartbeatMs*3)safeClose();else {this.send({type:'ping'});if(this.environmentId==='host'&&!this.pendingOffer)void this.#ready().catch(()=>safeClose());}}},this.heartbeatMs);timer.unref?.();
       },{once:true});
       ws.addEventListener('message',event=>{chain=chain.then(async()=>{await this.#message(event.data);if(this.authenticated)clearTimeout(deadline);}).catch(()=>{this.onError('INVALID_SERVER_FRAME');safeClose();});});
       const done=()=>{clearTimeout(deadline);clearInterval(timer);this.authenticated=false;this.pendingOffer=null;chain.finally(resolve);};

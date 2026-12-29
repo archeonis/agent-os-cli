@@ -10,6 +10,7 @@ import {createInterface} from 'node:readline/promises';
 const VERSION=createRequire(import.meta.url)('../package.json').version;
 const CLAUDE_VERSION='2.1.352';
 import {refreshRuntimeImage} from '../shared/runtime/image-updater.mjs';
+import {hostCommand,hostMain} from '../host/runtime/host-cli.mjs';
 import {detectEngine} from '../shared/runtime/container-engine.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -20,6 +21,13 @@ const publicMcp='https://agent-os.archeonis.dev/mcp';
 const configRoot=(runtime='claude',home=homedir())=>join(home,'.config',`agent-os-${runtime}-provider`);
 export const help=()=>`Agent OS CLI ${VERSION}
 
+  agent-os connect [PROVIDER_ID WSS_URL] [--engine auto|docker|podman]
+  agent-os enable codex|claude|antigravity --model MODEL_ID [--model MODEL_ID ...]
+  agent-os disable codex|claude|antigravity
+  agent-os models
+  agent-os start|stop|restart|status|logs
+
+Legacy per-runtime registration (existing hosts): 
   agent-os connect codex [PROVIDER_ID WSS_URL ENVIRONMENT] [--engine auto|docker|podman]
   agent-os connect claude [PROVIDER_ID WSS_URL ENVIRONMENT] [--engine auto|docker|podman]
   agent-os connect antigravity [PROVIDER_ID WSS_URL ENVIRONMENT] [--engine auto|docker|podman]
@@ -109,6 +117,7 @@ export function updateTarget(runtime,id,home=homedir()){
   return {root:resolve(stateRoot),engine:values.AGENT_OS_CONTAINER_ENGINE||'podman',runtime,...(runtime==='antigravity'?{image:values.AGENT_OS_ANTIGRAVITY_IMAGE}: {})};
 }
 export async function main(argv,{run=invoke,write=console.log,info=console.error,resolveUpdate=updateTarget,detect=detectEngine,update=refreshRuntimeImage}={}){
+  if(hostCommand(argv,existsSync(join(homedir(),'.config','agent-os-host-provider','settings.json'))))return hostMain(argv);
   const [command,runtime,...raw]=argv;
   if(raw.includes('--native'))throw Error('Native agent execution is no longer supported');
   let engine='auto';
