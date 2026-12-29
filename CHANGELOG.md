@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/archeonis/agent-os-cli/compare/v0.6.0...v0.7.0) (2026-12-29)
+
+
+### Features
+
+* disconnect host and safely refresh daemon during installation ([50c3d23](https://github.com/archeonis/agent-os-cli/commit/50c3d23528adee5f617653b5ea324f6cf9a5357c))
+
 ## [0.6.0](https://github.com/archeonis/agent-os-cli/compare/v0.5.0...v0.6.0) (2026-12-29)
 
 
