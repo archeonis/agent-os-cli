@@ -106,3 +106,8 @@ test('host polls the exact scoped approval receipt and fails closed on a mismatc
   assert.equal(await incorrect({method:'item/commandExecution/requestApproval',details:'{}'},new AbortController().signal),false);
   assert.equal(runtimeApprovalClient({...config,url:'https://untrusted.example/mcp'}),undefined);
 });
+
+test('command rejection uses cancel when decline is not an available decision',async()=>{
+ const {approvalResponse}=await import('../codex/runtime/runtime-approval.mjs');
+ assert.deepEqual(approvalResponse('item/commandExecution/requestApproval',false,{availableDecisions:['accept','cancel']}),{decision:'cancel'});
+});

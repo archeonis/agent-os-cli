@@ -127,3 +127,18 @@ test('recovery container check rejects every managed container name, but leaves 
  }
  await assert.rejects(assertNoManagedContainers([root,account],{list:async()=>{throw Error('Podman unavailable');}}),/Podman unavailable/);
 }));
+
+test('managed checkout runs before App Server in the same constrained container and failure prevents model start',async()=>isolated(async root=>{
+ const calls=[],sessionId=randomUUID();let fail=true;const bound={assignmentId:randomUUID()};let blocked=0;
+ const provider=new LocalProvider({root,image,runPodman:async()=>1,spawnProcess:(_bin,args,options)=>{
+   calls.push({args,env:options.env});const entry=args[args.indexOf('--entrypoint')+1];
+   if(entry==='node')return spawn(process.execPath,['-e',`process.stdin.resume();process.stdin.on('end',()=>process.exit(${fail?1:0}))`],{stdio:['pipe','ignore','ignore']});
+   const mount=args[args.findIndex((a,i)=>args[i-1]==='--volume'&&a.includes(':/codex-state:'))];
+   return spawn(process.execPath,[fixture,mount.split(':')[0]],{stdio:['pipe','pipe','pipe']});
+ }});
+ const checkout={prepare:async()=>({bound,access:{gitAccessToken:'secret-token'},script:'helper',containerScript:'fixed wrapper'}),failed:async()=>{blocked++;}};
+ const result=await provider.run({...operation(sessionId),checkout});assert.equal(result.code,'CHECKOUT_PREFLIGHT_FAILED');assert.equal(blocked,1);assert.equal(calls.length,1);
+ assert.equal(calls[0].args[calls[0].args.indexOf('--entrypoint')+1],'node');assert.ok(!calls[0].args.includes('--privileged'));assert.ok(!JSON.stringify(calls[0]).includes('secret-token'));
+ fail=false;assert.equal((await provider.run({...operation(sessionId,'external sandbox test'),checkout})).status,'completed');assert.equal(calls.length,3);
+ assert.ok(calls[2].args.includes('HOME=/codex-state/home'));assert.ok(calls[2].args.includes('--cap-drop=ALL'));assert.ok(calls[2].args.includes('--read-only'));
+}));

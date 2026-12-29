@@ -1,3 +1,4 @@
+import {checkoutOperation} from './delegated-checkout.mjs';
 import {LocalProvider} from './local-provider.mjs';
 // Provider-neutral operation -> Codex App Server adapter. The prompt is built
 // from authorized control-plane task context. Agent OS need not know thread IDs.
@@ -12,7 +13,7 @@ const approvedTools=[
 ].map(name=>'agent-os/'+name);
 
 export class CodexAdapter {
-  constructor({root,image,runtimeVersion='codex-0.175.0',selectImage,environmentId,knownMcpTools=approvedTools,prepare,available,createProvider=options=>new LocalProvider(options)}){Object.assign(this,{root,image,runtimeVersion,selectImage,environmentId,knownMcpTools,prepare,available,createProvider});}
+  constructor({root,image,runtimeVersion='codex-0.175.0',selectImage,environmentId,knownMcpTools=approvedTools,prepare,available,createCheckout=checkoutOperation,createProvider=options=>new LocalProvider(options)}){Object.assign(this,{root,image,runtimeVersion,selectImage,environmentId,knownMcpTools,prepare,available,createCheckout,createProvider});}
   async execute(job,{emit}){
     if(job.environmentId!==this.environmentId)throw Error('environment mismatch');
     // Explicit, trusted bootstrap is required. Never run a model with a missing
@@ -27,8 +28,13 @@ export class CodexAdapter {
     if(!prepared?.authorized)return {status:'failed',code:'BOOTSTRAP_NOT_AUTHORIZED'};
     let safe=false;
     try{
-      const input=[{type:'text',text:job.prompt}];
-      const result=await provider.run({sessionId:job.sessionId,operationId:job.operationId,input,mcp:prepared.mcp,goal:job.goal});safe=true;return {status:result.status};
+      // Legacy non-production adapter fixtures do not carry a delegation. The
+      // managed host must never start a task without its checkout preparation.
+      let checkout;
+      try{if(job.assignmentId||job.environmentId==='host')checkout=this.createCheckout(job,prepared.mcp);}
+      catch{safe=true;return {status:'failed',code:'BOOTSTRAP_NOT_AUTHORIZED'};}
+      const input=[{type:'text',text:checkout?.prompt??job.prompt}];
+      const result=await provider.run({sessionId:job.sessionId,operationId:job.operationId,input,mcp:prepared.mcp,goal:job.goal,checkout});safe=true;return {status:result.status,...(result.code?{code:result.code}:{})};
     }finally{await prepared.release?.({safe});}
   }
 }
