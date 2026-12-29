@@ -2,7 +2,7 @@ import {syncDirectory} from '../../shared/runtime/durable-directory.mjs';
 import { constants } from 'node:fs';
 import { mkdir,lstat,open,rename,rm,rmdir } from 'node:fs/promises';
 import { join,resolve,dirname } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
 import { LocalProvider,assertNoManagedContainers } from './local-provider.mjs';
 import { acquireHostLock } from './host-lock.mjs';
 
@@ -22,7 +22,7 @@ async function authFile(p){
       typeof value.tokens.access_token!=='string'||!value.tokens.access_token||
       typeof value.tokens.refresh_token!=='string'||!value.tokens.refresh_token||
       value.OPENAI_API_KEY)throw Error('Official managed ChatGPT login required');
-    return {data,accountId:value.tokens.account_id??null};
+    return {data,accountId:value.tokens.account_id??null,refreshFingerprint:createHash("sha256").update(value.tokens.refresh_token).digest("hex")};
   }finally{await f.close();}
 }
 async function atomicSave(path,data){
@@ -59,6 +59,7 @@ export class CodexAccount {
   async #syncRoot(){await syncDirectory(this.root);}
   async #mark(){await mkdir(this.lock,{mode:0o700});await this.#syncRoot();}
   async #clear(){await rmdir(this.lock);await this.#syncRoot();}
+  async credentialFingerprint(){return (await authFile(this.accountPath)).refreshFingerprint;}
   async available(){
     let release;
     try{

@@ -38,3 +38,16 @@ Follow the official subscription login prompts. Repeat `--model` for several IDs
 | `agent-os mcp` | Start local MCP proxy |
 
 Runtime images refresh automatically. Run only trusted tasks. [Host setup and migration](docs/host.md) · [Antigravity](docs/antigravity.md)
+
+### Parallel agents
+
+Set **Capacity** in Agent OS under your local provider. Claude Code uses isolated task sessions. Codex and Antigravity run one task per managed login profile to protect rotating credentials. For additional parallel slots, stop the host after active work finishes and sign in independently:
+
+```sh
+agent-os stop
+agent-os login codex --profile second
+agent-os login antigravity --profile second
+agent-os start
+```
+
+Only add profiles you actually need. Existing sessions keep their original profile and model. The provider capacity is shared across all runtimes and workspaces.

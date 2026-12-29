@@ -21,3 +21,48 @@ test('one host service on both platforms',()=>{
   assert.equal(serviceSpec('host',undefined,{platform:'linux'}).unit,'agent-os-host-provider.service');
   assert.equal(serviceSpec('host',undefined,{platform:'darwin'}).label,'dev.archeonis.agent-os.host');
 });
+test('host excludes duplicate sessions and shared mutable Codex/Antigravity auth consumers, while separate Claude sessions overlap',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'host-parallel-'));try {
+    const {randomUUID}=await import('node:crypto');
+    const active=new Map(),resolvers=new Map();
+    const adapter=new HostAdapter({root,adapters:['codex','claude','antigravity'].map(runtime=>({
+      runtime,models:['explicit-model'],adapter:{execute:job=>new Promise(resolve=>{
+        active.set(job.sessionId,runtime);resolvers.set(job.sessionId,resolve);
+      })}
+    }))});
+    const job=runtime=>({environmentId:'host',sessionId:randomUUID(),kind:'start',allowedModels:[runtime+':explicit-model']});
+    const c=job('codex'),a=job('antigravity'),l1=job('claude'),l2=job('claude');
+    const first=[c,a,l1,l2].map(j=>adapter.execute(j,{}));
+    for(let i=0;i<100&&active.size<4;i++)await new Promise(r=>setTimeout(r,5));
+    assert.equal(active.size,4);
+    assert.equal((await adapter.execute(c,{})).code,'SESSION_BUSY');
+    assert.equal((await adapter.execute(job('codex'),{})).code,'RUNTIME_UNAVAILABLE');
+    assert.equal((await adapter.execute(job('antigravity'),{})).code,'RUNTIME_UNAVAILABLE');
+    for(const resolve of resolvers.values())resolve({status:'completed'});
+    assert.deepEqual((await Promise.all(first)).map(r=>r.status),Array(4).fill('completed'));
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+test('separate Codex and Antigravity profiles overlap, and resume stays bound to original profile',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'host-profiles-'));try{
+    const {randomUUID}=await import('node:crypto');
+    const seen=new Map(),resolves=new Map(),adapters=[];
+    for(const runtime of ['codex','antigravity'])for(const profile of ['default','second'])adapters.push({runtime,profile,models:['explicit-model'],adapter:{execute:job=>new Promise(resolve=>{seen.set(job.sessionId,runtime+':'+profile);resolves.set(job.sessionId,resolve);})}});
+    const host=new HostAdapter({root,adapters});
+    const make=runtime=>({environmentId:'host',sessionId:randomUUID(),kind:'start',allowedModels:[runtime+':explicit-model']});
+    const jobs=[make('codex'),make('codex'),make('antigravity'),make('antigravity')];
+    const pending=[];
+    for(const j of jobs){
+      pending.push(host.execute(j,{}));
+      for(let i=0;i<100&&!seen.has(j.sessionId);i++)await new Promise(r=>setTimeout(r,5));
+      assert.ok(seen.has(j.sessionId));
+    }
+    assert.equal(new Set(seen.values()).size,4);
+    assert.equal(await host.canAcceptOffer(make('codex')),false);
+    for(const resolve of resolves.values())resolve({status:'completed'});await Promise.all(pending);
+    const second=jobs[1],resumed={...second,kind:'resume'};
+    seen.delete(second.sessionId);const execution=host.execute(resumed,{});
+    for(let i=0;i<100&&!seen.has(second.sessionId);i++)await new Promise(r=>setTimeout(r,5));
+    assert.equal(seen.get(second.sessionId),'codex:second');
+    resolves.get(second.sessionId)({status:'completed'});await execution;
+  }finally{await rm(root,{recursive:true,force:true});}
+});

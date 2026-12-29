@@ -16,6 +16,7 @@ export const help=()=>`Agent OS CLI ${VERSION}
   agent-os disable codex|claude|antigravity
   agent-os models
   agent-os login codex|claude|antigravity
+  agent-os login codex|antigravity --profile NAME
   agent-os update codex|claude|antigravity
   agent-os start|stop|restart|status|logs
   agent-os doctor [--engine auto|docker|podman]

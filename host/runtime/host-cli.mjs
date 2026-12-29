@@ -8,7 +8,7 @@ import {manageService,serviceSpec} from '../../shared/runtime/service-manager.mj
 import {detectEngine,engineEnv} from '../../shared/runtime/container-engine.mjs';
 import {pullRuntimeImage,refreshRuntimeImage,installAntigravityRuntime} from '../../shared/runtime/image-updater.mjs';
 import {CodexAccount} from '../../codex/runtime/codex-account.mjs';
-import {runtimes,uuid,validateModel,readJson,saveJson} from './host-models.mjs';
+import {runtimes,uuid,validateModel,readJson,saveJson,profileRoot,validateProfile} from './host-models.mjs';
 const source=fileURLToPath(new URL('../../',import.meta.url));
 const config=()=>join(homedir(),'.config','agent-os-host-provider');
 const state=()=>join(homedir(),'.local','share','agent-os-host');
@@ -41,8 +41,8 @@ async function installImage(runtime,engine){
     return {image,runtimeVersion:runtime+'-'+version};
   }
 }
-async function signIn(runtime,settings,image,force=false){
-  const root=join(state(),runtime);await privateDir(root);
+async function signIn(runtime,settings,image,force=false,profile="default"){
+  const root=profileRoot(state(),runtime,profile);await privateDir(root);
   process.env.AGENT_OS_CONTAINER_ENGINE=settings.engine;
   if(runtime==='codex'){
     const account=new CodexAccount({root,providerId:settings.providerId,image});
@@ -81,7 +81,8 @@ export function validateHostArgs(argv){
     const models=args.slice(1);
     if(!models.length||models.length%2)throw Error('Use --model exact-model-id (repeatable)');
     for(let i=0;i<models.length;i+=2){if(models[i]!=='--model')throw Error('Use --model exact-model-id (repeatable)');validateModel(args[0],models[i+1]);}
-  }else if(args.length!==1)throw Error('Usage: agent-os '+cmd+' <runtime>');
+  }else if(cmd==='login'&&args.length===3&&args[1]==='--profile'&&args[0]!=='claude'){validateProfile(args[2]);}
+  else if(args.length!==1)throw Error('Usage: agent-os '+cmd+' <runtime>');
 }
 export async function hostMain(argv){
   validateHostArgs(argv);
@@ -120,10 +121,10 @@ export async function hostMain(argv){
     if(!models.length||models.length+Object.entries(settings.runtimes).filter(([r,c])=>r!==runtime&&c.enabled).reduce((n,[,c])=>n+c.models.length,0)>128||new Set(models).size!==models.length)throw Error('Supply one or more exact vendor model IDs using --model');
     const image=current?.image?current:await installImage(runtime,settings.engine);
     if(!current?.enabled)await signIn(runtime,settings,image.image);
-    settings.runtimes[runtime]={enabled:true,models,image:image.image,runtimeVersion:image.runtimeVersion};await saveJson(settingsFile(),settings);
+    settings.runtimes[runtime]={...current,enabled:true,models,image:image.image,runtimeVersion:image.runtimeVersion};await saveJson(settingsFile(),settings);
     console.log('Enabled '+runtime+'. Start the host and allow its advertised models in Agent OS.');return 0;
   }
   if(cmd==='disable'){if(rest.length||!current)throw Error('Runtime not configured');current.enabled=false;await saveJson(settingsFile(),settings);return 0;}
-  if(cmd==='login'){if(rest.length||!current)throw Error('Runtime not configured');await signIn(runtime,settings,current.image,true);return 0;}
+  if(cmd==='login'){if(!current)throw Error('Runtime not configured');const profile=rest[1]??'default';await signIn(runtime,settings,current.image,true,profile);if(profile!=='default'){current.profiles=[...new Set([...(current.profiles??[]),profile])];await saveJson(settingsFile(),settings);}return 0;}
   throw Error('Unsupported host command');
 }
