@@ -1,0 +1,8 @@
+FROM node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git dbus dbus-x11 gnome-keyring libsecret-tools libnss-wrapper && rm -rf /var/lib/apt/lists/*
+COPY system-prompt.txt /opt/agent-os/system-prompt.txt
+COPY scripts/entrypoint.sh /opt/agent-os/agy-entrypoint
+COPY scripts/configure.mjs /opt/agent-os/configure.mjs
+RUN chmod 755 /opt/agent-os/agy-entrypoint
+LABEL org.opencontainers.image.source="https://github.com/archeonis/agent-os-cli" org.opencontainers.image.version="1.0.0" io.agent-os.runtime="antigravity" io.agent-os.protocol="1"
+ENTRYPOINT ["/opt/agent-os/agy-entrypoint"]

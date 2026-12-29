@@ -1,0 +1,77 @@
+name: Antigravity runtime base
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'antigravity/Containerfile*'
+      - 'antigravity/scripts/entrypoint.sh'
+      - 'antigravity/scripts/configure.mjs'
+      - 'antigravity/system-prompt.txt'
+      - '.github/workflows/antigravity-images.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '29 3 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: publish-antigravity-base
+  cancel-in-progress: false
+jobs:
+  images:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test vendor CLI installation and isolated keyring
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eux
+          test "$(docker version --format '{{.Server.Arch}}')" = "$ARCH"
+          docker build --provenance=false --sbom=false -f antigravity/Containerfile.base -t agent-os-antigravity-base:local antigravity
+          docker build --provenance=false --sbom=false -f antigravity/Containerfile -t agent-os-antigravity:verify antigravity
+          docker run --rm --entrypoint agy agent-os-antigravity:verify --version
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir "$tmp"/{home,auth,workspace}
+          printf '%s\n' test-keyring-password > "$tmp/auth/keyring-password"
+          chmod 600 "$tmp/auth/keyring-password"
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=2g,mode=1777 --user "$(id -u):$(id -g)" -v "$tmp/home:/agy-state" -v "$tmp/auth:/agy-auth" -v "$tmp/workspace:/workspace" -w /workspace agent-os-antigravity:verify keyring-test
+          docker tag agent-os-antigravity-base:local "ghcr.io/archeonis/agent-os-antigravity-base:1.0.0-$ARCH"
+      - name: Publish only tested base, not Google's binary
+        env:
+          ARCH: ${{ matrix.arch }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "ghcr.io/archeonis/agent-os-antigravity-base:1.0.0-$ARCH"
+          docker logout ghcr.io
+  manifests:
+    needs: images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Publish both architectures
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          ref=ghcr.io/archeonis/agent-os-antigravity-base
+          docker buildx imagetools create -t "$ref:1.0.0" -t "$ref:latest" "$ref:1.0.0-amd64" "$ref:1.0.0-arm64"
+          docker logout ghcr.io
+          export DOCKER_CONFIG="$(mktemp -d)"
+          for arch in amd64 arm64; do docker pull --platform "linux/$arch" "$ref:latest"; done

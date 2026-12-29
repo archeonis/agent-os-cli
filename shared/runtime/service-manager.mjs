@@ -8,15 +8,15 @@ const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const root=fileURLToPath(new URL('../../',import.meta.url));
 export function serviceSpec(runtime,id,{home=homedir(),uid=process.getuid(),platform=process.platform}={}){
   if(!['linux','darwin'].includes(platform))throw Error('Agent OS requires Linux or macOS');
-  if(runtime!=='codex'&&(runtime!=='claude'||!idPattern.test(id??'')))throw Error('Invalid provider');
+  if(runtime!=='codex'&&(!['claude','antigravity'].includes(runtime)||!idPattern.test(id??'')))throw Error('Invalid provider');
   const codex=runtime==='codex';
-  const unit=codex?'agent-os-provider.service':`agent-os-claude-provider@${id}.service`;
-  const label=codex?'dev.archeonis.agent-os.codex':`dev.archeonis.agent-os.claude.${id}`;
-  const config=join(home,'.config',codex?'agent-os-provider':'agent-os-claude-provider',...(codex?[]:[id]));
-  const lib=join(home,'.local','lib',codex?'agent-os-provider':'agent-os-claude-provider',...(codex?[]:[id]));
+  const unit=codex?'agent-os-provider.service':`agent-os-${runtime}-provider@${id}.service`;
+  const label=codex?'dev.archeonis.agent-os.codex':`dev.archeonis.agent-os.${runtime}.${id}`;
+  const config=join(home,'.config',codex?'agent-os-provider':`agent-os-${runtime}-provider`,...(codex?[]:[id]));
+  const lib=join(home,'.local','lib',codex?'agent-os-provider':`agent-os-${runtime}-provider`,...(codex?[]:[id]));
   const log=join(config,'provider.log');
   const plist=join(home,'Library','LaunchAgents',label+'.plist');
-  return {runtime,id,platform,unit,label,config,lib,log,plist,domain:`gui/${uid}`,target:`gui/${uid}/${label}`,entry:join(lib,runtime,'runtime',codex?'provider-service-entry.mjs':'claude-service-entry.mjs')};
+  return {runtime,id,platform,unit,label,config,lib,log,plist,domain:`gui/${uid}`,target:`gui/${uid}/${label}`,entry:join(lib,runtime,'runtime',codex?'provider-service-entry.mjs':`${runtime}-service-entry.mjs`)};
 }
 const xml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const str=s=>'<string>'+xml(s)+'</string>';
@@ -67,7 +67,7 @@ export function manageService(action,runtime,id,{platform=process.platform,home=
     }
     if(linux){
       const units=join(home,'.config','systemd','user');mkdirSync(units,{recursive:true,mode:0o700});
-      const name=runtime==='codex'?s.unit:'agent-os-claude-provider@.service';
+      const name=runtime==='codex'?s.unit:`agent-os-${runtime}-provider@.service`;
       writeFileSync(join(units,name),linuxUnit(readFileSync(join(source,runtime,'systemd',name),'utf8'),node,path),{mode:0o644});
       ctl(['daemon-reload']);
     }else{

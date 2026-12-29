@@ -1,6 +1,6 @@
 # Agent OS CLI
 
-Connect your [Agent OS](https://agent-os.archeonis.dev) workspace to local **Codex** and **Claude Code** agents using your own subscription. The orchestrator runs on your host; agent tasks run in containers.
+Connect your [Agent OS](https://agent-os.archeonis.dev) workspace to local **Codex**, **Claude Code**, and **Antigravity** agents using your own subscription. The orchestrator runs on your host; agent tasks run in containers.
 
 ## Install
 
@@ -24,15 +24,17 @@ Register a local provider in **Agent OS → Integrations**, then run its generat
 agent-os connect codex
 # or
 agent-os connect claude
+# or
+agent-os connect antigravity
 ```
 
 Follow the login prompts for your own subscription. The CLI starts a persistent user service (systemd on Linux, launchd on macOS) and selects an available container engine automatically. Override with `--engine docker` or `--engine podman`.
 
-Only run trusted tasks with your subscription credentials.
+Only run trusted tasks with your subscription credentials. Antigravity uses a separate Google login in a managed container profile; see [Antigravity setup](docs/antigravity.md).
 
 ## Commands
 
-Replace `<provider>` with `codex` or `claude`.
+Replace `<provider>` with `codex`, `claude`, or `antigravity`.
 
 | Command | Purpose |
 | --- | --- |

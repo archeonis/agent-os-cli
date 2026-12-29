@@ -26,12 +26,18 @@
     "codex/system-prompt.txt",
     "claude/system-prompt.txt",
     "images/",
-    "claude/Containerfile.base"
+    "claude/Containerfile.base",
+    "antigravity/runtime/",
+    "antigravity/scripts/",
+    "antigravity/systemd/",
+    "antigravity/Containerfile",
+    "antigravity/Containerfile.base",
+    "antigravity/system-prompt.txt"
   ],
   "scripts": {
     "build:lock": "cc -O2 -Wall -Wextra shared/runtime/portable-flock.c -o shared/runtime/agent-os-flock",
-    "check": "find bin shared/runtime codex/runtime claude/runtime -name '*.mjs' -print0 | xargs -0 -n1 node --check",
-    "test": "node --test test/*.test.mjs codex/test/local-provider.test.mjs codex/test/provider-service.test.mjs claude/test/claude-provider.test.mjs"
+    "check": "find bin shared/runtime codex/runtime claude/runtime antigravity/runtime antigravity/scripts -name '*.mjs' -print0 | xargs -0 -n1 node --check",
+    "test": "node --test test/*.test.mjs codex/test/local-provider.test.mjs codex/test/provider-service.test.mjs claude/test/claude-provider.test.mjs antigravity/test/*.test.mjs"
   },
   "dependencies": {
     "mcp-remote": "0.20.0"

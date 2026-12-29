@@ -1,7 +1,7 @@
 import {syncDirectory} from './durable-directory.mjs';
 import {spawn,execFile,execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {mkdir,readFile,rename,rm,rmdir,open,lstat,chmod} from 'node:fs/promises';
+import {mkdir,readFile,rename,rm,rmdir,open,lstat,chmod,cp} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {telemetryNormalizer} from './telemetry.mjs';
@@ -51,31 +51,34 @@ export async function assertNoManagedContainers(roots,{podman=process.env.AGENT_
     throw Error('A managed Podman container still exists; inspect and stop/remove it safely before recovery');
 }
 
-export function podmanArgs({engine='podman',rootless=false,name,workspace,codexHome,image,cpus=1,memoryMiB=4096,pidsLimit=512,uid=process.getuid?.(),gid=process.getgid?.(),selinux=false,interactive=false,agentOsMcp=false,runtime='codex'},command){
+export function podmanArgs({engine='podman',rootless=false,name,workspace,codexHome,image,cpus=1,memoryMiB=4096,pidsLimit=512,uid=process.getuid?.(),gid=process.getgid?.(),selinux=false,interactive=false,agentOsMcp=false,runtime='codex',authRoot},command){
   if(!imageRef(image)||!/^[a-z0-9-]+$/.test(name)||!Number.isInteger(uid)||!Number.isInteger(gid)||uid===0)throw new Error('valid image and non-root host identity required');
   if([workspace,codexHome].some(v=>typeof v!=='string'||!v.startsWith('/')||/[\x00-\x1f,:]/.test(v)))throw new Error('invalid mount path');
   positive(cpus,0.1,64); positive(memoryMiB,512,262144);positive(pidsLimit,64,8192);
-  if(!['codex','claude'].includes(runtime))throw Error('unknown runtime');
+  if(!['codex','claude','antigravity'].includes(runtime))throw Error('unknown runtime');
+  if(runtime==='antigravity'&&(typeof authRoot!=='string'||!authRoot.startsWith('/')||/[\x00-\x1f,:]/.test(authRoot)))throw Error('invalid managed auth mount');
   if(!['podman','docker'].includes(engine))throw Error('Unknown container engine');
   const mount=(src,dst)=>`${src}:${dst}:rw${selinux?',Z':''}`;
   return ['run','--rm','--interactive',...(interactive?['--tty']:[]),'--name',name,
     '--pull=never','--log-driver=none',...(engine==='podman'?['--network=private','--pid=private','--userns=keep-id']:['--network=bridge']),'--ipc=private','--user',engine==='docker'&&rootless?'0:0':`${uid}:${gid}`,'--cap-drop=ALL','--security-opt=no-new-privileges',
     '--read-only','--tmpfs','/tmp:rw,nosuid,nodev,size=2g,mode=1777',
     '--cpus',String(cpus),'--memory',`${memoryMiB}m`,'--pids-limit',String(pidsLimit),
-    '--volume',mount(workspace,'/workspace'),'--volume',mount(codexHome,runtime==='claude'?'/claude-state':'/codex-state'),
-    '--workdir','/workspace',...(runtime==='claude'?['--env','HOME=/claude-state','--env','CLAUDE_CONFIG_DIR=/claude-state/.claude','--env','CLAUDE_CODE_OAUTH_TOKEN','--env','DISABLE_AUTOUPDATER=1','--env','CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1']:['--env','HOME=/tmp','--env','CODEX_HOME=/codex-state']),
+    '--volume',mount(workspace,'/workspace'),'--volume',mount(codexHome,runtime==='claude'?'/claude-state':runtime==='antigravity'?'/agy-state':'/codex-state'),
+    ...(runtime==='antigravity'?['--volume',mount(authRoot,'/agy-auth')]:[]),
+    '--workdir','/workspace',...(runtime==='antigravity'?['--env','HOME=/agy-state','--env','AGY_CLI_DISABLE_AUTO_UPDATE=true','--env','AGENT_OS_MCP_URL']:runtime==='claude'?['--env','HOME=/claude-state','--env','CLAUDE_CONFIG_DIR=/claude-state/.claude','--env','CLAUDE_CODE_OAUTH_TOKEN','--env','DISABLE_AUTOUPDATER=1','--env','CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1']:['--env','HOME=/tmp','--env','CODEX_HOME=/codex-state']),
     ...(agentOsMcp?['--env','AGENT_OS_MCP_TOKEN']:[]),
-    '--entrypoint',runtime==='claude'?'claude':'codex',image,...command];
+    '--entrypoint',runtime==='antigravity'?'/opt/agent-os/agy-entrypoint':runtime==='claude'?'claude':'codex',image,...command];
 }
 
 export class LocalProvider {
-  constructor({root,image,podman='podman',runtimeVersion='codex-0.175.0',runtime='codex',subscriptionToken,createServer,engine=process.env.AGENT_OS_CONTAINER_ENGINE??'podman',resources={},selinux=selinuxEnabled(),spawnProcess=spawn,runPodman=runExit,onEvent=async()=>{},knownMcpTools=[]}){
+  constructor({root,image,podman='podman',runtimeVersion='codex-0.175.0',runtime='codex',subscriptionToken,authRoot,loginProfile,createServer,engine=process.env.AGENT_OS_CONTAINER_ENGINE??'podman',resources={},selinux=selinuxEnabled(),spawnProcess=spawn,runPodman=runExit,onEvent=async()=>{},knownMcpTools=[]}){
     this.root=resolve(root);if(!imageRef(image))throw new Error('invalid image reference');
-    if(!['codex','claude'].includes(runtime)||runtime==='claude'&&(typeof subscriptionToken!=='string'||!/^sk-ant-oat[0-9]+-[A-Za-z0-9_-]{20,}$/.test(subscriptionToken)))throw Error('Claude subscription setup token required');
+    if(!['codex','claude','antigravity'].includes(runtime)||runtime==='claude'&&(typeof subscriptionToken!=='string'||!/^sk-ant-oat[0-9]+-[A-Za-z0-9_-]{20,}$/.test(subscriptionToken)))throw Error('Claude subscription setup token required');
+    if(runtime==='antigravity'&&(!authRoot||!loginProfile))throw Error('Managed Antigravity login required');
     if(typeof createServer!=='function')throw Error('runtime session factory required');
     if(!['podman','docker'].includes(engine))throw Error('Invalid configured engine');
     const engineInfo=engine==='docker'?detectEngine('docker'):(process.platform==='darwin'&&spawnProcess===spawn&&runPodman===runExit?detectEngine('podman'):{name:'podman',rootless:true});
-    Object.assign(this,{image,podman:engine==='docker'?'docker':podman,engine,engineInfo,runtimeVersion,runtime,subscriptionToken,createServer,resources,selinux,spawnProcess,runPodman,onEvent,knownMcpTools});
+    Object.assign(this,{image,podman:engine==='docker'?'docker':podman,engine,engineInfo,runtimeVersion,runtime,subscriptionToken,authRoot,loginProfile,createServer,resources,selinux,spawnProcess,runPodman,onEvent,knownMcpTools});
   }
   async #session(sessionId){
     if(!id(sessionId))throw new Error('invalid session ID');
@@ -110,7 +113,7 @@ export class LocalProvider {
     if(code===0)throw new Error('session container already exists');
     if(code!==1)throw new Error('unable to verify Podman container state');
   }
-  #args(p,command,interactive=false,agentOsMcp=false){return podmanArgs({...this.resources,engine:this.engine,rootless:this.engineInfo.rootless,name:p.name,workspace:p.workspace,codexHome:p.codexHome,image:this.image,selinux:this.selinux,interactive,agentOsMcp,runtime:this.runtime},command);}
+  #args(p,command,interactive=false,agentOsMcp=false){return podmanArgs({...this.resources,engine:this.engine,rootless:this.engineInfo.rootless,name:p.name,workspace:p.workspace,codexHome:p.codexHome,image:this.image,selinux:this.selinux,interactive,agentOsMcp,runtime:this.runtime,authRoot:this.authRoot},command);}
   async login(sessionId){
     if(this.runtime!=='codex')throw Error('Use claude setup-token for Claude subscription authentication');
     const p=await this.#session(sessionId);
@@ -128,7 +131,7 @@ export class LocalProvider {
     }
     if(timeoutMs!==undefined&&(!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>24*60*60_000))throw new Error('invalid turn timeout');
     if(!id(operationId)||!Array.isArray(input)||input.length!==1||input[0]?.type!=='text'||typeof input[0].text!=='string'||!input[0].text||Buffer.byteLength(input[0].text)>96_000)throw new Error('invalid local operation');
-    const p=await this.#session(sessionId);const inputDigest=operationDigest((this.runtime==='claude')?{input,kind}:input);
+    const p=await this.#session(sessionId);const inputDigest=operationDigest((this.runtime!=='codex')?{input,kind}:input);
     return this.#withLock(p,async()=>{
       await this.#noContainer(p.name);
       const previous=await readState(p.statePath);
@@ -139,8 +142,12 @@ export class LocalProvider {
         const receipt=receipts[operationId];if(receipt.inputDigest!==inputDigest)throw new Error('operation identity conflict');
         return {...receipt.result,replayed:true};
       }
-      if((this.runtime==='claude')&&((kind==='resume'&&!previous?.threadId)||(kind==='start'&&previous?.threadId)||!['start','resume'].includes(kind)))throw Error('Claude session lifecycle mismatch');
+      if((this.runtime!=='codex')&&((kind==='resume'&&!previous?.threadId)||(kind==='start'&&previous?.threadId)||!['start','resume'].includes(kind)))throw Error('Session lifecycle mismatch');
       if(Object.keys(receipts).length>=10000)throw new Error('session receipt capacity reached');
+      if(this.runtime==='antigravity'&&!previous){
+        // Seed only from the login-only profile, never from another task.
+        await cp(join(this.loginProfile,'.gemini'),join(p.codexHome,'.gemini'),{recursive:true,force:false,errorOnExist:true});
+      }
       const executionId=randomUUID();const state={sessionId,runtimeVersion:this.runtimeVersion,image:this.image,threadId:previous?.threadId??null,generation:(previous?.generation??0)+1,phase:'starting',operationId,executionId,receipts};
       await writeState(p.statePath,state);
       let server,deliveryFailure=false;let chain=Promise.resolve();
@@ -155,7 +162,7 @@ export class LocalProvider {
         ]:[])];
         const launcher=args=>this.spawnProcess(this.podman,this.#args(p,args,false,!!mcp),{
           stdio:['pipe','pipe','pipe'],
-          env:{...hostEnv(),...(mcp?{AGENT_OS_MCP_TOKEN:mcp.token}:{}),
+          env:{...hostEnv(),...(mcp?{AGENT_OS_MCP_TOKEN:mcp.token,...(this.runtime==='antigravity'?{AGENT_OS_MCP_URL:mcp.url}:{})}:{}),
             ...(this.runtime==='claude'?{CLAUDE_CODE_OAUTH_TOKEN:this.subscriptionToken}:{})},shell:false});
         server=this.createServer({config,launcher,mcp});
         server.on('notification',message=>{const event=normalize(message);if(event)emit(event);});
@@ -165,6 +172,7 @@ export class LocalProvider {
         // replace a missing resumed thread with a newly created conversation.
         state.phase='running';await writeState(p.statePath,state);
         const result=await server.turn({threadId:state.threadId,input,timeoutMs});
+        if(this.runtime==='antigravity'){if(!id(result.threadId)||state.threadId&&state.threadId!==result.threadId)throw Error('Antigravity conversation mismatch');state.threadId=result.threadId;}
         // Stop the actual container before marking the session reusable.
         await server.close();await this.#noContainer(p.name);await chain;
         if(deliveryFailure)throw new Error('telemetry delivery incomplete');

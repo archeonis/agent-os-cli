@@ -10,7 +10,7 @@ import {acquireHostLock} from './host-lock.mjs';
 const versionPattern=/^\d+\.\d+\.\d+$/;
 const imageId=/^(?:sha256:)?[a-f0-9]{64}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const registries={codex:'ghcr.io/archeonis/agent-os-codex',claude:'ghcr.io/archeonis/agent-os-claude-base'};
+const registries={codex:'ghcr.io/archeonis/agent-os-codex',claude:'ghcr.io/archeonis/agent-os-claude-base',antigravity:'ghcr.io/archeonis/agent-os-antigravity-base'};
 const execAsync=promisify(execFile);
 const defaultExec=async (engine,args)=> (await execAsync(engine,args,{env:engineEnv(),timeout:20*60_000,maxBuffer:4*1024*1024,encoding:'utf8'})).stdout;
 const inspect=async (engine,ref,exec)=>{
@@ -28,6 +28,7 @@ export async function pullRuntimeImage({engine,runtime,channel='latest',exec=def
   const version=remote.labels['org.opencontainers.image.version'];
   if(remote.labels['io.agent-os.runtime']!==runtime||remote.labels['io.agent-os.protocol']!=='1'||!versionPattern.test(version??'')||(channel!=='latest'&&version!==channel))throw Error('Incompatible registry image');
   if(runtime==='codex')return {image:remote.image,runtimeVersion:'codex-'+version};
+  if(runtime==='antigravity')return installAntigravityRuntime({engine,baseImage:remote.image,exec});
   // GHCR publishes only the base; fetch the unmodified official Claude CLI
   // into a local image layer. No provider, GitHub or subscription token enters the build.
   const hash=remote.image.replace(/^sha256:/,'');
@@ -48,12 +49,34 @@ export async function pullRuntimeImage({engine,runtime,channel='latest',exec=def
   }finally{await rm(dir,{recursive:true,force:true});}
 }
 
+// Build the vendor CLI locally from Google's official installer. The public
+// image contains dependencies and Agent OS instructions only, never tokens.
+export async function installAntigravityRuntime({engine,baseImage,exec=defaultExec}){
+  if(!['docker','podman'].includes(engine)||!imageId.test(baseImage??''))throw Error('Invalid Antigravity base image');
+  const hash=baseImage.replace(/^sha256:/,''),base='localhost/agent-os-antigravity-base:'+hash,local='localhost/agent-os-antigravity:'+hash;
+  await exec(engine,['tag',baseImage,base]);
+  const dir=await mkdtemp(join(tmpdir(),'agent-os-antigravity-'));
+  try{
+    await writeFile(join(dir,'Containerfile'),`FROM ${base}
+RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/install-agy.sh && bash /tmp/install-agy.sh --skip-aliases --skip-path && install -m 755 /root/.local/bin/agy /usr/local/bin/agy && rm -rf /tmp/install-agy.sh /root/.local && agy --version
+LABEL io.agent-os.base-id="${hash}"
+`,{mode:0o600});
+    await exec(engine,['build','--no-cache','-f',join(dir,'Containerfile'),'-t',local,dir]);
+    const built=await inspect(engine,local,exec);
+    if(built.labels['io.agent-os.base-id']!==hash)throw Error('Invalid local Antigravity image');
+    const output=await exec(engine,['run','--rm','--entrypoint','agy',built.image,'--version']);
+    const versions=output.match(/\b\d+\.\d+\.\d+\b/g);
+    if(!versions||versions.length!==1)throw Error('Unable to verify Antigravity version');
+    return {image:built.image,runtimeVersion:'antigravity-'+versions[0]};
+  }finally{await rm(dir,{recursive:true,force:true});}
+}
+
 const validRuntime=(runtime,x)=>x&&imageId.test(x.image??'')&&new RegExp('^'+runtime+'-\\d+\\.\\d+\\.\\d+$').test(x.runtimeVersion??'');
 
 // Shared synchronous-to-caller path for manual updates and daemon refreshes.
 // Serialize writers across processes; the cache is visible only after a full pull.
 export async function refreshRuntimeImage({root,runtime,engine,pull=pullRuntimeImage,waitSeconds=0}){
-  if(!Object.hasOwn(registries,runtime))throw Error('Choose codex or claude');
+  if(!Object.hasOwn(registries,runtime))throw Error('Choose codex, claude or antigravity');
   await mkdir(root,{recursive:true,mode:0o700});
   const unlock=await acquireHostLock(join(root,'image-update.guard'),'Runtime image update already running',waitSeconds);
   try{
@@ -97,7 +120,7 @@ if(process.argv[1]?.endsWith('/image-updater.mjs')){
   try{
     const [runtime,requested,channel='latest']=process.argv.slice(2);
     const engine=detectEngine(requested).name;
-    const r=await pullRuntimeImage({engine,runtime,channel});
+    const r=runtime==='antigravity'&&channel.startsWith('local:')?await installAntigravityRuntime({engine,baseImage:channel.slice(6)}):await pullRuntimeImage({engine,runtime,channel});
     console.log(r.image+' '+r.runtimeVersion.slice(runtime.length+1));
   }catch{console.error('Registry image unavailable; use local build fallback');process.exitCode=1;}
 }
