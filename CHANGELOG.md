@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.0](https://github.com/archeonis/agent-os-cli/compare/v0.5.0...v0.6.0) (2026-12-29)
+
+
+### Features
+
+* forward durable runtime tool and native usage telemetry ([f5784f0](https://github.com/archeonis/agent-os-cli/commit/f5784f0f1d0bff7f2a0b388d73f48d6b696dca68))
+* provider-wide FIFO concurrency and isolated runtime profiles ([1f3865d](https://github.com/archeonis/agent-os-cli/commit/1f3865dc66ee69ee9fe5c7da2ca9eb424956cc7c))
+* simplify unified host CLI and use public WebSocket domain ([d261cf5](https://github.com/archeonis/agent-os-cli/commit/d261cf5dc315e00abd1949d8680a698f7fed43db))
+
 ## [0.5.0](https://github.com/archeonis/agent-os-cli/compare/v0.4.1...v0.5.0) (2026-12-29)
 
 
