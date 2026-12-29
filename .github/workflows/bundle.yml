@@ -17,8 +17,6 @@ jobs:
             platform: linux-amd64
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
-          - runner: macos-15-intel
-            platform: darwin-amd64
           - runner: macos-15
             platform: darwin-arm64
     runs-on: ${{ matrix.runner }}
@@ -33,6 +31,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: agent-os-${{ matrix.platform }}
+          path: dist/agent-os-*
+          if-no-files-found: error
+  verify_intel:
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci && npm run build:lock && npm run check && npm test
+      - name: Build self-contained Intel Mac CLI archive
+        run: bash scripts/package-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-os-darwin-amd64
           path: dist/agent-os-*
           if-no-files-found: error
   images:
@@ -72,7 +85,7 @@ jobs:
           docker push ghcr.io/archeonis/agent-os-claude-base:2.1.352-$ARCH
           docker logout ghcr.io
   manifests:
-    needs: [verify, images]
+    needs: images
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -114,8 +127,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: agent-os-*
-          merge-multiple: true
+          name: agent-os-linux-amd64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-os-linux-arm64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-os-darwin-arm64
           path: dist
       - name: Publish immutable release assets
         env:
@@ -124,7 +144,7 @@ jobs:
           set -eu
           version=$(node -p "require('./package.json').version")
           tag="v$version"
-          for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+          for platform in linux-amd64 linux-arm64 darwin-arm64; do
             (cd dist && sha256sum -c "agent-os-$platform.tar.gz.sha256")
           done
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -132,3 +152,33 @@ jobs:
             exit 0
           fi
           gh release create "$tag" --target "${{ github.sha }}" --title "Agent OS CLI $version" --generate-notes --latest dist/agent-os-*
+  release_intel:
+    if: github.event_name != 'schedule'
+    needs: [release, verify_intel]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: agent-os-cli-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-os-darwin-amd64
+          path: dist
+      - name: Publish verified Intel Mac asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          tag="v$(node -p "require('./package.json').version")"
+          (cd dist && sha256sum -c agent-os-darwin-amd64.tar.gz.sha256)
+          assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          if printf '%s\n' "$assets" | grep -Fxq agent-os-darwin-amd64.tar.gz && printf '%s\n' "$assets" | grep -Fxq agent-os-darwin-amd64.tar.gz.sha256; then
+            echo "Intel Mac assets already present"; exit 0
+          fi
+          # Never overwrite previously published binaries; add only missing assets.
+          for file in dist/agent-os-darwin-amd64.tar.gz dist/agent-os-darwin-amd64.tar.gz.sha256; do
+            if ! printf '%s\n' "$assets" | grep -Fxq "$(basename "$file")"; then gh release upload "$tag" "$file"; fi
+          done
