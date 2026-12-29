@@ -3,13 +3,22 @@ import {EventEmitter, once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {approvalMethods,approvalDescriptor,approvalResponse,toolApproval} from './runtime-approval.mjs';
 
+// Only the app-server stdin carries access tokens; never forward broker
+// objects, refresh tokens, account notifications, or raw RPC error messages.
+function accessOnly(value){
+  if(typeof value?.accessToken!=='string'||!value.accessToken||typeof value.chatgptAccountId!=='string'||!value.chatgptAccountId)
+    throw Error('Invalid Codex access authorization');
+  return {accessToken:value.accessToken,chatgptAccountId:value.chatgptAccountId,chatgptPlanType:null};
+}
+
 // A protocol client, not a public HTTP server. The child receives only explicitly
 // selected environment variables. Never inherit the supervisor's AWS credentials.
 export class AppServer extends EventEmitter {
+  #accountAuth; #accountId; #refreshing; #refreshIds=new Set();
   #child; #pending = new Map(); #next = 1; #closed = false;
   #buffer = Buffer.alloc(0); #maxLine; #timeout; #agentOsMcp; #activeThread; #activeTurn; #reviewApproval; #serverApprovals=new Map(); #fileChanges=new Map();
-  constructor({executable = 'codex', cwd, codexHome, home, env = {}, config = [], launcher, agentOsMcp = false, reviewApproval, timeoutMs = 30_000, maxLineBytes = 16 * 1024 * 1024}) {
-    super(); this.#maxLine = maxLineBytes; this.#timeout = timeoutMs; this.#agentOsMcp = agentOsMcp === true; this.#reviewApproval=reviewApproval;
+  constructor({executable = 'codex', cwd, codexHome, home, env = {}, config = [], launcher, agentOsMcp = false, reviewApproval, accountAuth, timeoutMs = 30_000, maxLineBytes = 16 * 1024 * 1024}) {
+    super(); this.#maxLine = maxLineBytes; this.#timeout = timeoutMs; this.#agentOsMcp = agentOsMcp === true; this.#reviewApproval=reviewApproval; this.#accountAuth=accountAuth;
     if (!launcher && (!cwd || !codexHome || !home)) throw new Error('explicit runtime paths required');
     const inherited = Object.fromEntries(['PATH','LANG','LC_ALL','SSL_CERT_FILE','SSL_CERT_DIR','NODE_EXTRA_CA_CERTS'].filter(k => process.env[k]).map(k => [k,process.env[k]]));
     const args=['app-server','--listen','stdio://',...config.flatMap(v=>['-c',v])];
@@ -56,7 +65,7 @@ export class AppServer extends EventEmitter {
           }
           if(message.method==='turn/completed')this.#cancelApprovals();
         }
-        this.emit('notification',message);
+        if(!message.method.startsWith('account/'))this.emit('notification',message);
       }
       return;
     }
@@ -72,6 +81,9 @@ export class AppServer extends EventEmitter {
   }
   #handleServerRequest(message){
     const {id,method,params:p}=message;
+    if(method==='account/chatgptAuthTokens/refresh'){
+      this.#handleRefresh(id,p);return;
+    }
     if(!approvalMethods.has(method)){
       this.#send({id,error:{code:-32601,message:'Server request not supported by this runtime'}});
       this.emit('serverRequest',{method});return;
@@ -99,6 +111,26 @@ export class AppServer extends EventEmitter {
       this.emit('serverRequest',{method,disposition:approved===true?'accepted':'declined'});
     }).catch(()=>this.#fail('Runtime approval response failed'));
   }
+  #handleRefresh(id,params){
+    const failure=()=>{if(!this.#closed)this.#send({id,error:{code:-32603,message:'Codex account refresh unavailable'}});};
+    if(!this.#accountAuth||!this.#accountId||params?.reason!=='unauthorized'||
+       (params.previousAccountId!=null&&params.previousAccountId!==this.#accountId)){
+      failure();return;
+    }
+    if(this.#refreshIds.has(id))return;
+    if(this.#refreshIds.size>=16){failure();return;}
+    this.#refreshIds.add(id);
+    if(!this.#refreshing){
+      const refresh=Promise.resolve().then(()=>this.#accountAuth.refresh({reason:'unauthorized',previousAccountId:this.#accountId})).then(accessOnly).then(value=>{
+        if(value.chatgptAccountId!==this.#accountId)throw Error('Codex account mismatch');
+        return value;
+      });
+      this.#refreshing=refresh;
+      refresh.finally(()=>{if(this.#refreshing===refresh)this.#refreshing=undefined;}).catch(()=>{});
+    }
+    this.#refreshing.then(result=>{if(!this.#closed)this.#send({id,result});},failure)
+      .catch(()=>this.#fail('Codex account response failed')).finally(()=>this.#refreshIds.delete(id));
+  }
   request(method, params={}, {timeoutMs=this.#timeout}={}) {
     if (this.#closed) return Promise.reject(new Error('app-server closed'));
     const id=this.#next++;
@@ -109,8 +141,15 @@ export class AppServer extends EventEmitter {
     });
   }
   async initialize() {
-    const result=await this.request('initialize',{clientInfo:{name:'agent_os_codex_bridge',title:'Agent OS Runtime',version:'0.3.0'}});
-    this.#send({method:'initialized',params:{}}); return result;
+    const result=await this.request('initialize',{clientInfo:{name:'agent_os_codex_bridge',title:'Agent OS Runtime',version:'0.3.0'},...(this.#accountAuth?{capabilities:{experimentalApi:true}}:{})});
+    this.#send({method:'initialized',params:{}});
+    if(this.#accountAuth){
+      const access=accessOnly(await this.#accountAuth.credentials());
+      this.#accountId=access.chatgptAccountId;
+      const login=await this.request('account/login/start',{type:'chatgptAuthTokens',...access});
+      if(login?.type!=='chatgptAuthTokens')throw Error('External Codex account login not confirmed');
+    }
+    return result;
   }
   async openThread({threadId, cwd, ...params}) {
     if ('ephemeral' in params || 'path' in params || 'history' in params) throw new Error('unsupported thread overrides');

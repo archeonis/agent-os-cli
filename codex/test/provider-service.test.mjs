@@ -124,3 +124,58 @@ test('kernel lock is automatically released after a separate process is killed, 
    assert.equal(await readFile(lock,'utf8'),'');
  }finally{if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');}
 }));
+
+test('parallel Codex borrowers share access snapshots, serialize one native refresh, and retain sole refresh token',async()=>isolated(async root=>{
+ const providerId=randomUUID();let refreshes=0;
+ const managed=(access,refresh,account='synthetic-account')=>JSON.stringify({auth_mode:'chatgpt',tokens:{account_id:account,access_token:access,refresh_token:refresh}});
+ const account=new CodexAccount({root,providerId,createProvider:({root})=>({
+   login:async id=>{const dir=join(root,id,'codex');await mkdir(dir,{recursive:true,mode:0o700});await writeFile(join(dir,'auth.json'),managed('access-1','refresh-1'),{mode:0o600});},
+   refreshAccount:async id=>{assert.equal(id,providerId);refreshes++;await new Promise(r=>setTimeout(r,20));await writeFile(join(root,id,'codex','auth.json'),managed('access-2','refresh-2'),{mode:0o600});},
+ })});
+ await account.login();
+ const [a,b]=await Promise.all([account.borrow(),account.borrow()]);
+ assert.equal(await account.availableParallel(),true);
+ assert.equal(await account.available(),false);
+ await assert.rejects(account.login(),/busy/);
+ await assert.rejects(account.stage(randomUUID()),/busy/);
+ for(const lease of [a,b])assert.deepEqual(await lease.accountAuth.credentials(),{accessToken:'access-1',chatgptAccountId:'synthetic-account',chatgptPlanType:null});
+ await assert.rejects(a.accountAuth.refresh({reason:'unauthorized',previousAccountId:'different-workspace'}),/Invalid/);
+ const params={reason:'unauthorized',previousAccountId:'synthetic-account'};
+ const results=await Promise.all([a.accountAuth.refresh(params),b.accountAuth.refresh(params)]);
+ assert.equal(refreshes,1);
+ for(const result of results)assert.deepEqual(result,{accessToken:'access-2',chatgptAccountId:'synthetic-account',chatgptPlanType:null});
+ assert.equal(await readFile(account.accountPath,'utf8'),managed('access-2','refresh-2'));
+ await assert.rejects(readFile(account.lock),/ENOENT/);
+ await a.release();await a.release();
+ await assert.rejects(a.accountAuth.credentials(),/released/);
+ await assert.rejects(account.login(),/busy/);
+ await b.release();
+ assert.equal(await account.available(),true);
+}));
+
+test('interrupted native refresh fences every borrower and requires explicit local recovery',async()=>isolated(async root=>{
+ const providerId=randomUUID();let refreshes=0;
+ const account=new CodexAccount({root,providerId,checkRecovery:async()=>{},createProvider:({root})=>({
+   login:async id=>{const dir=join(root,id,'codex');await mkdir(dir,{recursive:true,mode:0o700});await writeFile(join(dir,'auth.json'),auth('fake-login'),{mode:0o600});},
+   refreshAccount:async()=>{refreshes++;throw Error('interrupted');},
+ })});
+ await account.login();
+ const a=await account.borrow(),b=await account.borrow();
+ await assert.rejects(a.accountAuth.refresh({reason:'unauthorized'}),/interrupted/);
+ await assert.rejects(b.accountAuth.refresh({reason:'unauthorized'}),/recovery/);
+ assert.equal(refreshes,1);assert.equal(await account.availableParallel(),false);
+ await a.release();await b.release();assert.equal(await account.available(),false);
+ await assert.rejects(account.borrow(),/recovery/);
+ await account.login();assert.equal(await account.availableParallel(),true);
+}));
+
+test('a successful native RPC without a fresh bound access token is not accepted as refresh evidence',async()=>isolated(async root=>{
+ const providerId=randomUUID();
+ const account=new CodexAccount({root,providerId,createProvider:({root})=>({
+   login:async id=>{const dir=join(root,id,'codex');await mkdir(dir,{recursive:true,mode:0o700});await writeFile(join(dir,'auth.json'),auth('fake-login'),{mode:0o600});},
+   refreshAccount:async()=>{},
+ })});
+ await account.login();const lease=await account.borrow();
+ await assert.rejects(lease.accountAuth.refresh({reason:'unauthorized'}),/unconfirmed/);
+ await lease.release();assert.equal(await account.availableParallel(),false);
+}));

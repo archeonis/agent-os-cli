@@ -125,7 +125,27 @@ export class LocalProvider {
       if(code!==0)throw new Error(`Codex device login exited with status ${code??'unknown'}; check the terminal output and ChatGPT device-code settings`);
     });
   }
-  async run({sessionId,operationId,input,timeoutMs,mcp,kind,goal,checkout}){
+  // Account-only process, with no task checkout, MCP grant or model turn.
+  // Codex performs its native managed refresh inside the private account mount.
+  async refreshAccount(sessionId){
+    if(this.runtime!=='codex')throw Error('Codex account refresh required');
+    const p=await this.#session(sessionId);
+    return this.#withLock(p,async()=>{
+      await this.#noContainer(p.name);
+      const launcher=args=>this.spawnProcess(this.podman,this.#args(p,args),{stdio:['pipe','pipe','pipe'],env:hostEnv(),shell:false});
+      const server=this.createServer({config:['cli_auth_credentials_store="file"'],launcher});
+      try{
+        await server.initialize();
+        const result=await server.request('account/read',{refreshToken:true},{timeoutMs:60_000});
+        if(result?.account?.type!=='chatgpt')throw Error('Managed Codex account refresh failed');
+      }finally{
+        await server.close();
+        await this.#noContainer(p.name);
+      }
+    });
+  }
+  async run({sessionId,operationId,input,timeoutMs,mcp,kind,goal,checkout,accountAuth}){
+    if(accountAuth&&this.runtime!=='codex')throw Error('Unexpected account authorization');
     if(mcp!==undefined){
       const u=new URL(mcp.url);
       if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/mcp'||!/^[A-Za-z0-9_-]{122}$/.test(mcp.token)||!mcp.token.startsWith('rp1_'))throw Error('invalid MCP operation credential');
@@ -135,6 +155,12 @@ export class LocalProvider {
     const p=await this.#session(sessionId);const inputDigest=operationDigest((this.runtime!=='codex')?{input,kind}:input);
     return this.#withLock(p,async()=>{
       await this.#noContainer(p.name);
+      if(accountAuth){
+        // Never start an external-token worker with an old writable managed
+        // credential store (including leftovers from interrupted legacy runs).
+        try{await lstat(join(p.codexHome,'auth.json'));throw Error('Unexpected session credential file; local recovery required');}
+        catch(error){if(error.code!=='ENOENT')throw error;}
+      }
       const previous=await readState(p.statePath);
       if(previous&&(previous.sessionId!==sessionId||previous.runtimeVersion!==this.runtimeVersion||previous.image!==this.image))throw new Error('session runtime changed; explicit migration required');
       if(previous&&!['idle','new'].includes(previous.phase))throw new Error('previous operation uncertain; operator recovery required');
@@ -196,7 +222,7 @@ export class LocalProvider {
           stdio:['pipe','pipe','pipe'],
           env:{...hostEnv(),...(mcp?{AGENT_OS_MCP_TOKEN:mcp.token,...(this.runtime==='antigravity'?{AGENT_OS_MCP_URL:mcp.url}:{})}:{}),
             ...(this.runtime==='claude'?{CLAUDE_CODE_OAUTH_TOKEN:this.subscriptionToken}:{})},shell:false});
-        server=this.createServer({config,launcher,mcp});
+        server=this.createServer({config,launcher,mcp,accountAuth});
         server.on('notification',message=>{if(!turnIssued&&message.method==='thread/tokenUsage/updated')return;const event=normalize(message);if(event)emit(event);});
         await server.initialize();
         state.threadId=await server.openThread({threadId:state.threadId,cwd:'/workspace',approvalPolicy:'on-request',sandbox:'workspace-write',...(this.model?{model:this.model}:{})});

@@ -12,7 +12,7 @@ async function privateDir(p){
   await mkdir(p,{recursive:true,mode:0o700});
   const st=await lstat(p);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid()||(st.mode&0o077)!==0)throw Error('Unsafe credential directory');
 }
-async function authFile(p){
+async function authFile(p,{durable=false}={}){
   const f=await open(p,constants.O_RDONLY|constants.O_NOFOLLOW);
   try{
     const st=await f.stat();if(!st.isFile()||st.uid!==process.getuid()||(st.mode&0o077)!==0||st.nlink!==1||st.size>128*1024)throw Error('Unsafe managed credential file');
@@ -22,7 +22,8 @@ async function authFile(p){
       typeof value.tokens.access_token!=='string'||!value.tokens.access_token||
       typeof value.tokens.refresh_token!=='string'||!value.tokens.refresh_token||
       value.OPENAI_API_KEY)throw Error('Official managed ChatGPT login required');
-    return {data,accountId:value.tokens.account_id??null,refreshFingerprint:createHash("sha256").update(value.tokens.refresh_token).digest("hex")};
+    if(durable)await f.sync();
+    return {data,accountId:value.tokens.account_id??null,accessToken:value.tokens.access_token,refreshFingerprint:createHash("sha256").update(value.tokens.refresh_token).digest("hex")};
   }finally{await f.close();}
 }
 async function atomicSave(path,data){
@@ -32,13 +33,20 @@ async function atomicSave(path,data){
     await rename(tmp,path);await syncDirectory(dirname(path));
   }finally{await rm(tmp,{force:true});}
 }
-// One consenting host user, one managed Codex subscription login and at most
-// one active credential consumer. Codex refreshes its own managed credentials.
-// Never use the unstable external-token API or read the user's ~/.codex.
-// Credentials are staged only on this computer, never sent to Agent OS.
+// One consenting host user and one native managed Codex login per profile.
+// Host workers use the pinned App Server's external-token protocol: the broker
+// retains the refresh token exclusively, and hands out access-only snapshots.
+// Legacy standalone providers retain the original one-consumer staging path.
+// Never read the user's ~/.codex or send credentials to Agent OS.
 // The kernel guard expires on process death. The recovery marker is durable:
 // an ambiguous operation requires explicit fresh login, not credential replay.
 export class CodexAccount {
+  #tail=Promise.resolve(); #borrowers=0; #unlock;
+  #serial(fn){
+    const next=this.#tail.then(fn);
+    this.#tail=next.catch(()=>{});
+    return next;
+  }
   constructor({root,providerId,image=DEFAULT_CODEX_IMAGE,createProvider=options=>new LocalProvider(options),checkRecovery=assertNoManagedContainers}){
     if(!uuid(providerId))throw Error('Invalid provider ID');
     this.root=resolve(root);this.providerId=providerId;this.image=image;this.createProvider=createProvider;this.checkRecovery=checkRecovery;
@@ -67,6 +75,74 @@ export class CodexAccount {
       if(await this.#markerExists())return false;
       await authFile(this.accountPath);return true;
     }catch{return false;}finally{await release?.();}
+  }
+  async #external(){
+    if(await this.#markerExists())throw Error('Codex credential recovery required: sign in again locally');
+    await privateDir(join(this.accountRoot,this.providerId));
+    await privateDir(dirname(this.accountPath));
+    const {accountId,accessToken}=await authFile(this.accountPath);
+    if(typeof accountId!=='string'||!accountId)throw Error('Managed Codex account ID required; sign in again locally');
+    return {accessToken,chatgptAccountId:accountId,chatgptPlanType:null};
+  }
+  async availableParallel(){
+    return this.#serial(async()=>{
+      let release;
+      try{
+        if(!this.#borrowers)release=await this.#acquire();
+        await this.#external();return true;
+      }catch{return false;}finally{await release?.();}
+    });
+  }
+  // The host guard stays held through the last consumer, blocking another
+  // process's login/staging. Only the broker launches native token refresh.
+  // A concurrent 401 uses the token already refreshed by a different worker.
+  async borrow(){
+    return this.#serial(async()=>{
+      if(!this.#borrowers)this.#unlock=await this.#acquire();
+      let snapshot;
+      try{snapshot=await this.#external();}
+      catch(error){if(!this.#borrowers){const release=this.#unlock;this.#unlock=undefined;await release();}throw error;}
+      this.#borrowers++;
+      const accountId=snapshot.chatgptAccountId;
+      let released=false;
+      const assertBound=current=>{
+        if(released)throw Error('Codex authorization released');
+        if(current.chatgptAccountId!==accountId)throw Error('Codex account changed; local sign-in required');
+      };
+      return {
+        accountAuth:{
+          credentials:()=>this.#serial(async()=>{
+            const current=await this.#external();assertBound(current);
+            snapshot=current;return {...current};
+          }),
+          refresh:params=>this.#serial(async()=>{
+            if(released||params?.reason!=='unauthorized'||(params.previousAccountId!=null&&params.previousAccountId!==accountId))
+              throw Error('Invalid Codex token refresh request');
+            let current=await this.#external();assertBound(current);
+            if(current.accessToken===snapshot.accessToken){
+              // A crash between the native refresh and its confirmed durable
+              // result must never cause us to replay a possibly rotated token.
+              await this.#mark();
+              const provider=this.createProvider({root:this.accountRoot,image:this.image});
+              await provider.refreshAccount(this.providerId);
+              const fresh=await authFile(this.accountPath,{durable:true});
+              if(fresh.accountId!==accountId||fresh.accessToken===current.accessToken)
+                throw Error('Codex credential refresh unconfirmed; local sign-in required');
+              // Persist the native file's directory entry before clearing the fence.
+              await syncDirectory(dirname(this.accountPath));
+              await this.#clear();
+              current=await this.#external();assertBound(current);
+            }
+            snapshot=current;return {...current};
+          }),
+        },
+        release:()=>this.#serial(async()=>{
+          if(released)return;
+          released=true;snapshot=null;
+          if(--this.#borrowers===0){const release=this.#unlock;this.#unlock=undefined;await release();}
+        }),
+      };
+    });
   }
   async login(){
     const release=await this.#acquire();

@@ -65,9 +65,8 @@ export class HostAdapter {
     }else if(job.kind!=='resume'||!prior)return {status:'failed',code:'SESSION_ROUTE_MISSING'};
     const entry=this.adapters.find(e=>e.runtime===selected.runtime&&(e.profile??"default")===(selected.profile??"default")&&e.models.includes(selected.model));
     if(!entry||!allowed.has(validateModel(selected.runtime,selected.model)))return {status:'failed',code:'MODEL_NOT_ALLOWED'};
-    // Codex refresh and Antigravity's writable auth mount are shared mutable
-    // state: do not run two consumers on one managed credential store.
-    // Claude's setup token is immutable; its session storage is isolated.
+    // Do not share mutable credential stores. Only a Codex adapter with
+    // a central refresh broker or the isolated Claude adapter can overlap.
     if(this.#busy(entry))return {status:'failed',code:'RUNTIME_BUSY'};
     const key=entryKey(entry);this.activeRuntimes.set(key,(this.activeRuntimes.get(key)??0)+1);
     try {
@@ -78,6 +77,6 @@ export class HostAdapter {
       return await entry.adapter.execute({...job,environmentId:'host',model:selected.model},context);
     } finally {this.activeRuntimes.set(key,this.activeRuntimes.get(key)-1);}
   }
-  #busy(entry){return entry.runtime!=='claude'&&(this.activeRuntimes.get(entryKey(entry))??0)>0;
+  #busy(entry){return entry.runtime!=='claude'&&!(entry.runtime==='codex'&&entry.adapter.parallelSafe===true)&&(this.activeRuntimes.get(entryKey(entry))??0)>0;
   }
 }

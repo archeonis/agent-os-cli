@@ -142,3 +142,29 @@ test('managed checkout runs before App Server in the same constrained container 
  fail=false;assert.equal((await provider.run({...operation(sessionId,'external sandbox test'),checkout})).status,'completed');assert.equal(calls.length,3);
  assert.ok(calls[2].args.includes('HOME=/codex-state/home'));assert.ok(calls[2].args.includes('--cap-drop=ALL'));assert.ok(calls[2].args.includes('--read-only'));
 }));
+
+test('external account tokens travel only over App Server stdio, with one simultaneous refresh and no task auth file',async()=>isolated(async root=>{
+ const h=harness(root);let refreshes=0;
+ const accountAuth={
+  credentials:async()=>({accessToken:'access-before',chatgptAccountId:'fixture-account',refreshToken:'never-send-this'}),
+  refresh:async params=>{assert.deepEqual(params,{reason:'unauthorized',previousAccountId:'fixture-account'});refreshes++;await new Promise(r=>setTimeout(r,20));return {accessToken:'access-after',chatgptAccountId:'fixture-account',refreshToken:'never-send-this'};},
+ };
+ const sessionId=randomUUID();
+ const result=await h.provider.run({...operation(sessionId,'external auth test'),accountAuth});
+ assert.equal(result.status,'completed');assert.equal(refreshes,1);
+ for(const data of [h.calls,h.environments,h.events,result])assert.ok(!JSON.stringify(data).includes('access-before')&&!JSON.stringify(data).includes('access-after')&&!JSON.stringify(data).includes('never-send-this'));
+ await assert.rejects(readFile(join(root,sessionId,'codex','auth.json')),/ENOENT/);
+ const old=randomUUID(),dir=join(root,old,'codex');await mkdir(dir,{recursive:true,mode:0o700});await writeFile(join(dir,'auth.json'),'legacy', {mode:0o600});
+ await assert.rejects(h.provider.run({...operation(old),accountAuth}),/Unexpected session credential/);
+ assert.equal(h.calls.length,1);
+}));
+
+test('native managed refresh invokes only account/read in a separate account container',async()=>isolated(async root=>{
+ const h=harness(root),accountId=randomUUID();
+ await h.provider.refreshAccount(accountId);
+ assert.equal(h.calls.length,1);assert.ok(h.calls[0].includes('app-server'));
+ assert.ok(!h.calls[0].includes('AGENT_OS_MCP_TOKEN'));
+ assert.ok(!h.calls[0].some(a=>a.includes('mcp_servers.agent-os')));
+ assert.equal(h.events.length,0);
+ await assert.rejects(readFile(join(root,accountId,'state.json')),/ENOENT/);
+}));
