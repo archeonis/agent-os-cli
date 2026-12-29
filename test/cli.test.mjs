@@ -50,3 +50,11 @@ test('manual update downloads immediately using the registered engine and waits 
  assert.equal(result,0);assert.equal(calls.length,1);assert.equal(calls[0].engine,'docker');assert.match(output[0],/Ready: claude-1.2.3/);
  await assert.rejects(main(['update','claude',id],{resolveUpdate:()=>target,detect:()=>({name:'docker'}),update:async()=>{throw Error('offline');},info:()=>{}}),/offline/);
 });
+
+test('CLI version is taken from release-managed package metadata', async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const metadata=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
+ const output=[];
+ await main(['--version'],{write:s=>output.push(s)});
+ assert.deepEqual(output,[metadata.version]);
+});

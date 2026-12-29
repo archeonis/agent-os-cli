@@ -1,0 +1,87 @@
+name: Runtime container images
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'codex/Containerfile.local'
+      - 'codex/.dockerignore'
+      - 'codex/system-prompt.txt'
+      - 'claude/Containerfile'
+      - 'claude/Containerfile.base'
+      - 'claude/system-prompt.txt'
+      - '.github/workflows/runtime-images.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: publish-runtime-images
+  cancel-in-progress: false
+jobs:
+  images:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify architecture-specific runtime images
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eux
+          test "$(docker version --format '{{.Server.Arch}}')" = "$ARCH"
+          docker build --provenance=false --sbom=false -f codex/Containerfile.local -t ghcr.io/archeonis/agent-os-codex:0.175.0-$ARCH codex
+          docker build --provenance=false --sbom=false -f claude/Containerfile.base --build-arg CLAUDE_VERSION=2.1.352 -t ghcr.io/archeonis/agent-os-claude-base:2.1.352-$ARCH claude
+          docker run --rm --entrypoint codex ghcr.io/archeonis/agent-os-codex:0.175.0-$ARCH --version
+          docker build --provenance=false --sbom=false -f claude/Containerfile --build-arg CLAUDE_VERSION=2.1.352 -t agent-os-claude:verify claude
+          docker run --rm --entrypoint claude agent-os-claude:verify --version
+      - name: Publish tested architecture images
+        env:
+          ARCH: ${{ matrix.arch }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push ghcr.io/archeonis/agent-os-codex:0.175.0-$ARCH
+          docker push ghcr.io/archeonis/agent-os-claude-base:2.1.352-$ARCH
+          docker logout ghcr.io
+  manifests:
+    needs: images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-runtime-manifests
+      cancel-in-progress: false
+    steps:
+      - name: Publish multi-architecture manifests
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for spec in agent-os-codex:0.175.0 agent-os-claude-base:2.1.352; do
+            ref=ghcr.io/archeonis/$spec
+            docker buildx imagetools create -t "$ref" -t "${ref%:*}:latest" "$ref-amd64" "$ref-arm64"
+          done
+          docker logout ghcr.io
+      - name: Verify public pulls for every architecture
+        run: |
+          set -eux
+          export DOCKER_CONFIG="$(mktemp -d)"
+          for name in agent-os-codex agent-os-claude-base; do
+            for arch in amd64 arm64; do
+              docker pull --platform "linux/$arch" "ghcr.io/archeonis/$name:latest"
+            done
+          done

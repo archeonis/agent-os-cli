@@ -7,7 +7,8 @@ import {join,dirname,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createInterface} from 'node:readline/promises';
 
-const VERSION='0.4.0', CLAUDE_VERSION='2.1.352';
+const VERSION=createRequire(import.meta.url)('../package.json').version;
+const CLAUDE_VERSION='2.1.352';
 import {refreshRuntimeImage} from '../shared/runtime/image-updater.mjs';
 import {detectEngine} from '../shared/runtime/container-engine.mjs';
 

@@ -1,0 +1,136 @@
+name: Release Please and publish CLI
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: 'Optional existing draft tag to retry publishing (e.g. v0.4.1); empty runs Release Please'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: agent-os-cli-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      sha: ${{ steps.select.outputs.sha }}
+      pr_sha: ${{ steps.select.outputs.pr_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Maintain Release PR or create a draft release
+        id: release
+        if: github.event_name == 'push' || inputs.draft_tag == ''
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          target-branch: main
+      - name: Select a verified release source or Release PR
+        id: select
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETRY_TAG: ${{ inputs.draft_tag }}
+          RELEASE_CREATED: ${{ steps.release.outputs.release_created }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          RELEASE_PR: ${{ steps.release.outputs.pr }}
+        run: |
+          set -euo pipefail
+          tag="$RETRY_TAG"
+          if [[ -z "$tag" && "$RELEASE_CREATED" == true ]]; then tag="$RELEASE_TAG"; fi
+          if [[ -z "$tag" ]]; then
+            # A PR created using GITHUB_TOKEN does not fire a new CI event.
+            # Verify its exact head in this same workflow with read-only CI.
+            if [[ -n "$RELEASE_PR" && "$RELEASE_PR" != null ]]; then
+              number=$(jq -er '.number' <<< "$RELEASE_PR")
+              sha=$(gh pr view "$number" --json headRefOid --jq '.headRefOid')
+              [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+              echo "pr_sha=$sha" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch origin "refs/tags/$tag:refs/tags/$tag"
+          sha=$(git rev-parse "refs/tags/$tag^{commit}")
+          if [[ -n "$RELEASE_SHA" && "$sha" != "$RELEASE_SHA" ]]; then exit 1; fi
+          git fetch origin main
+          git merge-base --is-ancestor "$sha" origin/main
+          [[ "v$(git show "$sha:package.json" | jq -er .version)" == "$tag" ]]
+          gh release view "$tag" --json isDraft,tagName | jq -e --arg tag "$tag" '.isDraft and .tagName==$tag' >/dev/null
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  check_release_pr:
+    needs: plan
+    if: needs.plan.outputs.pr_sha != ''
+    uses: ./.github/workflows/bundle.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ needs.plan.outputs.pr_sha }}
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    uses: ./.github/workflows/bundle.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+
+  publish:
+    needs: [plan, build]
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-os-*
+          merge-multiple: true
+          path: dist
+      - name: Verify all four packages and publish the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" == "v$(node -p "require('./package.json').version")" ]]
+          gh release view "$TAG" --json isDraft,tagName | jq -e --arg tag "$TAG" '.isDraft and .tagName==$tag' >/dev/null
+          # Refuse to move the stable latest channel backwards during recovery.
+          latest=$(gh release view --json tagName --jq '.tagName' 2>/dev/null || true)
+          if [[ -n "$latest" ]]; then
+            node -e 'const p=s=>{if(!/^v\d+\.\d+\.\d+$/.test(s))throw Error("Nonstandard release tag");return s.slice(1).split(".").map(BigInt)};const a=p(process.argv[1]),b=p(process.argv[2]);for(let i=0;i<3;i++){if(a[i]<b[i])process.exit(1);if(a[i]>b[i])break}' "$TAG" "$latest"
+          fi
+          assets=()
+          for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+            f="agent-os-$platform.tar.gz"
+            (cd dist && sha256sum -c "$f.sha256")
+            assets+=("dist/$f" "dist/$f.sha256")
+          done
+          # Replacing assets is permitted only while the release is private draft.
+          gh release upload "$TAG" --clobber "${assets[@]}"
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > actual-assets
+          printf '%s\n' "${assets[@]##*/}" | sort > expected-assets
+          diff -u expected-assets actual-assets
+          gh release edit "$TAG" --draft=false --latest
+          gh release view "$TAG" --json url,isDraft,assets --jq '{url,isDraft,assets:[.assets[].name]}'

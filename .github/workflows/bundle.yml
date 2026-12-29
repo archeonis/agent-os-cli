@@ -2,9 +2,15 @@ name: Agent OS CLI CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: '17 3 * * 1'
+  workflow_call:
+    inputs:
+      ref:
+        description: Exact source ref to build (release tag commit or Release PR head)
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -19,9 +25,14 @@ jobs:
             platform: linux-arm64
           - runner: macos-15
             platform: darwin-arm64
+          - runner: macos-26-intel
+            platform: darwin-amd64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -33,152 +44,3 @@ jobs:
           name: agent-os-${{ matrix.platform }}
           path: dist/agent-os-*
           if-no-files-found: error
-  verify_intel:
-    runs-on: macos-26-intel
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm ci && npm run build:lock && npm run check && npm test
-      - name: Build self-contained Intel Mac CLI archive
-        run: bash scripts/package-release.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: agent-os-darwin-amd64
-          path: dist/agent-os-*
-          if-no-files-found: error
-  images:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build and verify architecture-specific runtime images
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          set -eux
-          test "$(docker version --format '{{.Server.Arch}}')" = "$ARCH"
-          docker build --provenance=false --sbom=false -f codex/Containerfile.local -t ghcr.io/archeonis/agent-os-codex:0.175.0-$ARCH codex
-          docker build --provenance=false --sbom=false -f claude/Containerfile.base --build-arg CLAUDE_VERSION=2.1.352 -t ghcr.io/archeonis/agent-os-claude-base:2.1.352-$ARCH claude
-          docker run --rm --entrypoint codex ghcr.io/archeonis/agent-os-codex:0.175.0-$ARCH --version
-          docker build --provenance=false --sbom=false -f claude/Containerfile --build-arg CLAUDE_VERSION=2.1.352 -t agent-os-claude:verify claude
-          docker run --rm --entrypoint claude agent-os-claude:verify --version
-      - name: Publish tested architecture images
-        env:
-          ARCH: ${{ matrix.arch }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eu
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker push ghcr.io/archeonis/agent-os-codex:0.175.0-$ARCH
-          docker push ghcr.io/archeonis/agent-os-claude-base:2.1.352-$ARCH
-          docker logout ghcr.io
-  manifests:
-    needs: images
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    concurrency:
-      group: publish-runtime-manifests
-      cancel-in-progress: false
-    steps:
-      - name: Publish multi-architecture manifests
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eu
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          for spec in agent-os-codex:0.175.0 agent-os-claude-base:2.1.352; do
-            ref=ghcr.io/archeonis/$spec
-            docker buildx imagetools create -t "$ref" -t "${ref%:*}:latest" "$ref-amd64" "$ref-arm64"
-          done
-          docker logout ghcr.io
-      - name: Verify public pulls for every architecture
-        run: |
-          set -eux
-          export DOCKER_CONFIG="$(mktemp -d)"
-          for name in agent-os-codex agent-os-claude-base; do
-            for arch in amd64 arm64; do
-              docker pull --platform "linux/$arch" "ghcr.io/archeonis/$name:latest"
-            done
-          done
-  release:
-    if: github.event_name != 'schedule'
-    needs: [verify, manifests]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    concurrency:
-      group: agent-os-cli-release
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: agent-os-linux-amd64
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: agent-os-linux-arm64
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: agent-os-darwin-arm64
-          path: dist
-      - name: Publish immutable release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eu
-          version=$(node -p "require('./package.json').version")
-          tag="v$version"
-          for platform in linux-amd64 linux-arm64 darwin-arm64; do
-            (cd dist && sha256sum -c "agent-os-$platform.tar.gz.sha256")
-          done
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists; bump CLI version to publish new binaries."
-            exit 0
-          fi
-          gh release create "$tag" --target "${{ github.sha }}" --title "Agent OS CLI $version" --generate-notes --latest dist/agent-os-*
-  release_intel:
-    if: github.event_name != 'schedule'
-    needs: [release, verify_intel]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    concurrency:
-      group: agent-os-cli-release
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: agent-os-darwin-amd64
-          path: dist
-      - name: Publish verified Intel Mac asset
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eu
-          tag="v$(node -p "require('./package.json').version")"
-          (cd dist && sha256sum -c agent-os-darwin-amd64.tar.gz.sha256)
-          assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
-          if printf '%s\n' "$assets" | grep -Fxq agent-os-darwin-amd64.tar.gz && printf '%s\n' "$assets" | grep -Fxq agent-os-darwin-amd64.tar.gz.sha256; then
-            echo "Intel Mac assets already present"; exit 0
-          fi
-          # Never overwrite previously published binaries; add only missing assets.
-          for file in dist/agent-os-darwin-amd64.tar.gz dist/agent-os-darwin-amd64.tar.gz.sha256; do
-            if ! printf '%s\n' "$assets" | grep -Fxq "$(basename "$file")"; then gh release upload "$tag" "$file"; fi
-          done

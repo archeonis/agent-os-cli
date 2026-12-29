@@ -9,13 +9,10 @@ One Linux or macOS host daemon per connected provider, with Codex or Claude Code
 Run this as your normal user. The installer picks your OS and CPU architecture, verifies the downloaded SHA-256 checksum, and installs the CLI under `~/.local` without sudo.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/archeonis/agent-os-cli/main/scripts/install.sh -o agent-os-install.sh
-sh agent-os-install.sh
-export PATH="$HOME/.local/bin:$PATH"
-agent-os doctor
+curl -fsSL https://raw.githubusercontent.com/archeonis/agent-os-cli/main/scripts/install.sh | sh
 ```
 
-If preferred, review the script before running it. The [GitHub Releases page](https://github.com/archeonis/agent-os-cli/releases) contains four self-contained archives with the Node executable, CLI and dependencies; no separate Node installation is necessary:
+The installer runs `agent-os doctor` automatically. If your shell cannot find `agent-os` afterward, add `$HOME/.local/bin` to your PATH (for the current terminal: `export PATH="$HOME/.local/bin:$PATH"`). If preferred, download and review the script before running it. The [GitHub Releases page](https://github.com/archeonis/agent-os-cli/releases) contains four self-contained archives with the Node executable, CLI and dependencies; no separate Node installation is necessary:
 
 | Host | Release asset |
 | --- | --- |
@@ -95,3 +92,14 @@ The command runs a stdio proxy with human OAuth to the remote Agent OS MCP endpo
     npm test
 
 Fixture tests exercise the local protocol, session recovery and engine arguments. CI exercises fixtures on Linux and macOS, AMD64 and ARM64. End-to-end Docker Desktop/Podman Machine, launchd login persistence, and real subscription authentication must also be verified on a consenting user's workstation.
+
+## Release process
+
+CLI release versions are managed by [Release Please](https://github.com/googleapis/release-please-action). Use Conventional Commits (`fix:` for patch, `feat:` for minor, breaking-change markers for major). Release Please maintains a Release PR with the proposed version and changelog. Merge that PR when ready. The release workflow creates a draft, builds and tests the exact tagged commit on all four native runners, verifies each SHA-256 checksum, uploads all eight assets, and only then makes the release public and latest. A failed build never replaces the previous stable release. The CLI reports the version from package metadata, so its binary version and tag cannot drift.
+
+Workflows:
+- [CLI CI](.github/workflows/bundle.yml): checks and packages code; never publishes.
+- [Release Please and publish CLI](.github/workflows/release.yml): versioning, Release PR and publication. Reuses the CI workflow, including validation of Release Please PRs within the same run (GitHub's built-in token does not generate a separate PR-trigger event).
+- [Runtime container images](.github/workflows/runtime-images.yml): independent image changes and weekly refresh, both architectures, public pulls.
+
+A failed draft publication can be retried from Actions → Release Please and publish CLI → Run workflow with its existing `draft_tag`. It must be an existing draft tagged on main; published assets are never overwritten. The package is distributed as a GitHub Release, not to npm.

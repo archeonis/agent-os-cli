@@ -38,7 +38,7 @@ export PATH
 exec "$base/node/node" "$base/bin/agent-os.mjs" "$@"
 LAUNCHER
 chmod 755 "$base/bin/agent-os"
-"$base/bin/agent-os" --version
+[[ "$("$base/bin/agent-os" --version)" == "$(node -p 'require("./package.json").version')" ]]
 "$base/bin/agent-os" --help >/dev/null
 name="agent-os-$os-$arch.tar.gz"
 tar -czf "$dest/$name" -C "$work" agent-os
