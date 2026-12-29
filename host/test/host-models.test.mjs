@@ -21,3 +21,24 @@ test('one host service on both platforms',()=>{
   assert.equal(serviceSpec('host',undefined,{platform:'linux'}).unit,'agent-os-host-provider.service');
   assert.equal(serviceSpec('host',undefined,{platform:'darwin'}).label,'dev.archeonis.agent-os.host');
 });
+test('host excludes duplicate sessions and shared mutable Codex/Antigravity auth consumers, while separate Claude sessions overlap',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'host-parallel-'));try {
+    const {randomUUID}=await import('node:crypto');
+    const active=new Map(),resolvers=new Map();
+    const adapter=new HostAdapter({root,adapters:['codex','claude','antigravity'].map(runtime=>({
+      runtime,models:['explicit-model'],adapter:{execute:job=>new Promise(resolve=>{
+        active.set(job.sessionId,runtime);resolvers.set(job.sessionId,resolve);
+      })}
+    }))});
+    const job=runtime=>({environmentId:'host',sessionId:randomUUID(),kind:'start',allowedModels:[runtime+':explicit-model']});
+    const c=job('codex'),a=job('antigravity'),l1=job('claude'),l2=job('claude');
+    const first=[c,a,l1,l2].map(j=>adapter.execute(j,{}));
+    for(let i=0;i<100&&active.size<4;i++)await new Promise(r=>setTimeout(r,5));
+    assert.equal(active.size,4);
+    assert.equal((await adapter.execute(c,{})).code,'SESSION_BUSY');
+    assert.equal((await adapter.execute(job('codex'),{})).code,'RUNTIME_UNAVAILABLE');
+    assert.equal((await adapter.execute(job('antigravity'),{})).code,'RUNTIME_UNAVAILABLE');
+    for(const resolve of resolvers.values())resolve({status:'completed'});
+    assert.deepEqual((await Promise.all(first)).map(r=>r.status),Array(4).fill('completed'));
+  } finally {await rm(root,{recursive:true,force:true});}
+});
