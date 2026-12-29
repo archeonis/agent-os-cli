@@ -45,20 +45,33 @@ export async function drainHost(root,stop,{timeout=30000,interval=250}={}){
       if(await optionalRead(ack)===id){await stop();return;}
       await delay(interval);
     }while(Date.now()<deadline);
-    throw Error('Host did not drain safely. Finish active work, then run agent-os stop and retry the installer. No running work was stopped.');
+    throw Error('Host did not drain safely. The update can retry after active work finishes. No running work was stopped.');
   }finally{await rm(request,{force:true});await rm(ack,{force:true});}
 }
 
-export async function refreshDaemon({root,settings,service,supportsDrain,lock=acquireHostLock}){
+export async function refreshDaemon({root,settings,service,supportsDrain,rollbackService,drainTimeout=10*60*1000,lock=acquireHostLock}){
   if(!settings)return false;
   const running=service('is-active');
   if(running){
     if(!supportsDrain)throw Error('This installed daemon predates safe automatic upgrades. Wait for active work, run agent-os stop, then rerun the installer and agent-os start. No service files were changed.');
-    await drainHost(root,()=>service('stop'));
+    await drainHost(root,()=>service('stop'),{timeout:drainTimeout});
   }
-  const unlock=await lock(join(root,'host.guard'),'Host daemon still active');
-  try{service('install');}finally{await unlock();}
-  if(running)service('start');
+  const install=async controller=>{
+    const unlock=await lock(join(root,'host.guard'),'Host daemon still active');
+    try{controller('install');}finally{await unlock();}
+    if(running)controller('start');
+  };
+  try{await install(service);}
+  catch(error){
+    if(rollbackService){
+      try{
+        // Never interrupt a task if a partially started replacement became active.
+        if(service('is-active'))await drainHost(root,()=>service('stop'),{timeout:drainTimeout});
+        await install(rollbackService);
+      }catch(rollback){throw new AggregateError([error,rollback],'Daemon refresh failed and automatic rollback could not finish');}
+    }
+    throw error;
+  }
   return true;
 }
 

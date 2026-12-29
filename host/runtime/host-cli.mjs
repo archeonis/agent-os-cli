@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {existsSync} from 'node:fs';
 import {acquireHostLock} from '../../shared/runtime/host-lock.mjs';
 import {disconnectHost,refreshDaemon} from './host-maintenance.mjs';
+import {currentInstallation} from './cli-updater.mjs';
 import {createInterface} from 'node:readline/promises';
 import {manageService,serviceSpec} from '../../shared/runtime/service-manager.mjs';
 import {detectEngine,engineEnv} from '../../shared/runtime/container-engine.mjs';
@@ -104,7 +105,9 @@ async function runHostCommand(cmd,args){
       console.log(backup?'Disconnected locally. Private credentials and sessions archived at '+backup+'. Revoke the old provider in Agent OS if not already revoked.':'No local host registration.');return 0;
     }
     const supportsDrain=existsSync(join(serviceSpec('host').lib,'host/runtime/host-maintenance.mjs'));
-    if(await refreshDaemon({root:state(),settings,service,supportsDrain}))console.log('Host daemon updated; registration and sessions preserved.');
+    const previous=await currentInstallation().catch(()=>null);
+    const rollbackService=previous&&previous.root!==source.replace(/\/$/,'')?action=>manageService(action,'host',undefined,{source:previous.root,node:previous.node}):undefined;
+    if(await refreshDaemon({root:state(),settings,service,supportsDrain,rollbackService}))console.log('Host daemon updated; registration and sessions preserved.');
     return 0;
   }
   if(cmd==='connect'){

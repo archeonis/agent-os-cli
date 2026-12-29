@@ -2,6 +2,12 @@ name: Release Please and publish CLI
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: [Merge to main]
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: "23 */6 * * *"
   workflow_dispatch:
     inputs:
       draft_tag:
@@ -17,7 +23,12 @@ concurrency:
 
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'archeonis/agent-os-cli' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'workflow_dispatch' &&
+         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -28,6 +39,8 @@ jobs:
       tag: ${{ steps.select.outputs.tag }}
       sha: ${{ steps.select.outputs.sha }}
       pr_sha: ${{ steps.select.outputs.pr_sha }}
+      pr_number: ${{ steps.select.outputs.pr_number }}
+      pr_base: ${{ steps.select.outputs.pr_base }}
       ci_run: ${{ steps.existing.outputs.ci_run }}
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +48,7 @@ jobs:
           fetch-depth: 0
       - name: Maintain Release PR or create a draft release
         id: release
-        if: github.event_name == 'push' || inputs.draft_tag == ''
+        if: github.event_name != 'workflow_dispatch' || inputs.draft_tag == ''
         uses: googleapis/release-please-action@v4
         with:
           config-file: release-please-config.json
@@ -56,7 +69,7 @@ jobs:
           if [[ -z "$tag" && "$RELEASE_CREATED" == true ]]; then tag="$RELEASE_TAG"; fi
           # A new CI-only push may repair a failed build of the current draft.
           # Resume only the exact main package version, never an older draft.
-          if [[ -z "$tag" && "${{ github.event_name }}" == push ]]; then
+          if [[ -z "$tag" ]]; then
             current="v$(jq -er .version package.json)"
             if [[ "$current" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
               gh release view "$current" --json isDraft,tagName | jq -e --arg tag "$current" '.isDraft and .tagName==$tag' >/dev/null; then
@@ -68,9 +81,20 @@ jobs:
             # Verify its exact head in this same workflow with read-only CI.
             if [[ -n "$RELEASE_PR" && "$RELEASE_PR" != null ]]; then
               number=$(jq -er '.number' <<< "$RELEASE_PR")
-              sha=$(gh pr view "$number" --json headRefOid --jq '.headRefOid')
-              [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+              [[ "$number" =~ ^[0-9]+$ ]]
+              pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number")
+              jq -e --arg repo "$GITHUB_REPOSITORY" '
+                .state=="open" and .draft==false and .user.login=="github-actions[bot]" and
+                .base.ref=="main" and .base.repo.full_name==$repo and
+                .head.repo.full_name==$repo and
+                (.head.ref | startswith("release-please--branches--main--components--"))
+              ' <<< "$pr" >/dev/null
+              sha=$(jq -er .head.sha <<< "$pr")
+              base=$(jq -er .base.sha <<< "$pr")
+              [[ "$sha" =~ ^[0-9a-f]{40}$ && "$base" =~ ^[0-9a-f]{40}$ ]]
               echo "pr_sha=$sha" >> "$GITHUB_OUTPUT"
+              echo "pr_base=$base" >> "$GITHUB_OUTPUT"
+              echo "pr_number=$number" >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
@@ -153,9 +177,88 @@ jobs:
     with:
       ref: ${{ needs.plan.outputs.sha }}
 
+  integrate_release_pr:
+    needs: [plan, check_release_pr]
+    if: needs.plan.outputs.pr_sha != '' && needs.check_release_pr.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fast-forward only the exact tested Release Please commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ needs.plan.outputs.pr_number }}
+          HEAD: ${{ needs.plan.outputs.pr_sha }}
+          BASE: ${{ needs.plan.outputs.pr_base }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ && "$HEAD" =~ ^[0-9a-f]{40}$ && "$BASE" =~ ^[0-9a-f]{40}$ ]]
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$HEAD" --arg base "$BASE" '
+            .state=="open" and .draft==false and .user.login=="github-actions[bot]" and
+            .base.ref=="main" and .base.repo.full_name==$repo and .base.sha==$base and
+            .head.repo.full_name==$repo and .head.sha==$head and
+            (.head.ref | startswith("release-please--branches--main--components--"))
+          ' <<< "$pr" >/dev/null
+          branch=$(jq -er .head.ref <<< "$pr")
+          git fetch origin "refs/heads/main:refs/remotes/origin/release-base" "refs/heads/$branch:refs/remotes/origin/release-pr"
+          [[ "$(git rev-parse origin/release-base)" == "$BASE" && "$(git rev-parse origin/release-pr)" == "$HEAD" ]]
+          git merge-base --is-ancestor "$BASE" "$HEAD"
+          # The verified release PR is metadata only. Never grant a privileged
+          # tag/publish job permission to run arbitrary candidate scripts.
+          if git diff --name-only "$BASE" "$HEAD" | grep -Ev '^(package\.json|package-lock\.json|CHANGELOG\.md|\.release-please-manifest\.json)$'; then
+            echo "::error::Unexpected release PR changes"; exit 1
+          fi
+          git push --force-with-lease="refs/heads/main:$BASE" origin "$HEAD:refs/heads/main"
+          for i in $(seq 1 30); do
+            if gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .merged | grep -qx true; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::GitHub has not marked the tested release PR merged"; exit 1
+      - name: Create the immutable release draft
+        id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          target-branch: main
+      - name: Verify the tag points to the exact tested commit
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD: ${{ needs.plan.outputs.pr_sha }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          # In case the draft already exists, read the tested metadata at
+          # the pinned commit, not an arbitrary release or moving branch.
+          [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]]
+          expected="v$(git show "$HEAD:package.json" | jq -er .version)"
+          [[ "$expected" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ -n "$TAG" ]]; then [[ "$TAG" == "$expected" ]]; fi
+          git fetch origin "refs/tags/$expected:refs/tags/$expected"
+          [[ "$(git rev-parse "refs/tags/$expected^{commit}")" == "$HEAD" ]]
+          gh release view "$expected" --json isDraft,tagName | jq -e --arg tag "$expected" '.isDraft and .tagName==$tag' >/dev/null
+          echo "tag=$expected" >> "$GITHUB_OUTPUT"
+          echo "sha=$HEAD" >> "$GITHUB_OUTPUT"
+
   publish:
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tag != '' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.ci_run != '')) }}
+    needs: [plan, build, check_release_pr, integrate_release_pr]
+    if: ${{ !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.tag != '' && (needs.build.result == 'success' ||
+      (needs.build.result == 'skipped' && needs.plan.outputs.ci_run != ''))) ||
+      (needs.check_release_pr.result == 'success' && needs.integrate_release_pr.result == 'success' &&
+      needs.integrate_release_pr.outputs.tag != '')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -163,7 +266,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ needs.plan.outputs.sha || needs.integrate_release_pr.outputs.sha }}
           persist-credentials: false
       - name: Download verified bundles from the exact main CI run
         if: needs.plan.outputs.ci_run != ''
@@ -185,7 +288,7 @@ jobs:
       - name: Verify all four packages and publish the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.plan.outputs.tag }}
+          TAG: ${{ needs.plan.outputs.tag || needs.integrate_release_pr.outputs.tag }}
         run: |
           set -euo pipefail
           [[ "$TAG" == "v$(node -p "require('./package.json').version")" ]]

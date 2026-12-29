@@ -10,6 +10,10 @@ on:
       - 'claude/Containerfile.base'
       - 'claude/system-prompt.txt'
       - '.github/workflows/runtime-images.yml'
+  workflow_run:
+    workflows: [Merge to main]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
   schedule:
     - cron: '17 3 * * 1'
@@ -19,7 +23,43 @@ concurrency:
   group: publish-runtime-images
   cancel-in-progress: false
 jobs:
+  changed:
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'archeonis/agent-os-cli' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'workflow_dispatch' &&
+         github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.diff.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != workflow_run ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BASE" HEAD
+          if ! git diff --quiet "$BASE" HEAD -- 'codex/Containerfile.local' 'codex/.dockerignore' 'codex/system-prompt.txt' 'claude/Containerfile' 'claude/Containerfile.base' 'claude/system-prompt.txt' '.github/workflows/runtime-images.yml'; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
   images:
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:

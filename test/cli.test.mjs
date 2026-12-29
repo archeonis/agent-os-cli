@@ -20,7 +20,7 @@ test('all supported runtime commands route to one host; legacy commands fail bef
  const valid=[['connect',id],['connect',id,url],['disconnect'],['refresh-daemon'],['enable','codex','--model','gpt-5.4'],['enable','claude','--model','claude-sonnet-4-6'],['enable','antigravity','--model','gemini-3-pro'],['disable','codex'],['models'],['login','claude'],['update','antigravity'],...['start','stop','restart','status','logs'].map(x=>[x])];
  for(const args of valid)assert.equal(await main(args,{runHost}),0);
  assert.deepEqual(calls,valid);
- const invalid=[['disconnect',id],['refresh-daemon',id],['list'],['connect','codex',id,url],['connect','claude',id,url],['connect','antigravity',id,url],['start','codex'],['stop','claude',id],['update','claude',id],['login','antigravity',id],['models','codex'],['update'],['enable','codex','--model','auto'],['enable','codex','--native']];
+ const invalid=[['disconnect',id],['refresh-daemon',id],['list'],['connect','codex',id,url],['connect','claude',id,url],['connect','antigravity',id,url],['start','codex'],['stop','claude',id],['update','claude',id],['login','antigravity',id],['models','codex'],['update','cli','bad'],['enable','codex','--model','auto'],['enable','codex','--native']];
  for(const args of invalid)await assert.rejects(main(args,{runHost}));
  assert.deepEqual(calls,valid);
  assert.doesNotMatch(help(),/Legacy|agent-os list|connect codex/);
@@ -37,3 +37,5 @@ test('CLI version is taken from release-managed package metadata', async()=>{
  await main(['--version'],{write:s=>output.push(s)});
  assert.deepEqual(output,[metadata.version]);
 });
+
+test('CLI update is independent of host registration and image update commands',async()=>{const calls=[];for(const args of [['update'],['update','cli']])assert.equal(await main(args,{runUpdate:async()=>calls.push(args)}),0);assert.equal(calls.length,2);});

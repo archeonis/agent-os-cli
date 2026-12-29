@@ -10,7 +10,7 @@ Linux and macOS · AMD64 and ARM64 · Docker or Podman
 curl -fsSL https://raw.githubusercontent.com/archeonis/agent-os-cli/main/scripts/install.sh | sh
 ```
 
-Run the same command to update the CLI and registered daemon. Existing registration and session data are preserved. For the first update from v0.6.0 or earlier, finish active work and stop the daemon first, then start it after installation. Later upgrades drain running work before restarting; retry if the host cannot drain safely.
+The installer registers a user-level update timer (systemd on Linux, launchd on macOS). Stable CLI versions and runtime images update automatically, without sudo. A full CLI update pins the exact stable tag, verifies the platform archive checksum, drains existing tasks and durable receipts before restarting a registered running daemon, and never downgrades. If the host stays busy or the release cannot be fetched, the next scheduled check retries without stopping work. A stopped provider remains stopped. Existing registration and session data are preserved. Install once from a version that predates the timer; from v0.6.0 or earlier, stop the old daemon after active work has finished before installing.
 
 [Download binaries](https://github.com/archeonis/agent-os-cli/releases) · [Prerequisites](docs/operations.md#container-engine-prerequisites)
 
@@ -36,7 +36,8 @@ Follow the official subscription login prompts. Repeat `--model` for several IDs
 | `agent-os start / stop / restart / status / logs` | Manage one host daemon |
 | `agent-os enable / disable <runtime>` | Configure runtimes while stopped |
 | `agent-os login <runtime>` | Renew subscription login while stopped |
-| `agent-os update <runtime>` | Download runtime update immediately |
+| `agent-os update [cli]` | Check and apply the latest stable full CLI release immediately |
+| `agent-os update <runtime>` | Download runtime image update immediately |
 | `agent-os doctor` | Check prerequisites |
 | `agent-os mcp` | Start local MCP proxy |
 
@@ -54,3 +55,17 @@ agent-os start
 ```
 
 Only add profiles you actually need. Existing sessions keep their original profile and model. The provider capacity is shared across all runtimes and workspaces.
+
+
+### Delivery
+
+Task branches are integrated using the **Merge to main** workflow (`branch`,
+`sha`, `request_id`). It forms the exact candidate, tests the candidate with
+read-only permissions, then atomically moves main and deletes the unchanged
+task branch. Main pushes and successful integration workflow runs start release
+automation. Release Please's metadata-only release commit is tested on all four
+platforms and fast-forwarded only if both main and the release PR are unchanged.
+The resulting draft becomes the latest release only after all four archives
+and their checksums have been verified. A periodic recovery check retries
+unpublished drafts. No manual release PR merge or local upgrade is required
+after the first installation of an updater-enabled release.

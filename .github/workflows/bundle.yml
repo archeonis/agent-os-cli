@@ -23,11 +23,12 @@ jobs:
             platform: linux-amd64
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
-          - runner: macos-26
+          - runner: macos-15
             platform: darwin-arm64
           - runner: macos-26-intel
             platform: darwin-amd64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     env:
       # Keep the native lock helper compatible with older macOS releases.
       MACOSX_DEPLOYMENT_TARGET: '11.0'
@@ -41,7 +42,12 @@ jobs:
           node-version: '22'
       - run: npm ci && npm run build:lock && npm run check && npm test
       - name: Build self-contained CLI archive
-        run: bash scripts/package-release.sh
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          bash scripts/package-release.sh
+          test -f "dist/agent-os-$PLATFORM.tar.gz"
+          test -f "dist/agent-os-$PLATFORM.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: agent-os-${{ matrix.platform }}
