@@ -75,3 +75,9 @@ when using CI: the exact official ARM64 Node archive is SHA256-verified and both
 Node and the portable lock binary are checked for ARM64 Mach-O architecture.
 The packaged JavaScript is exercised with the same-version host Node; full
 native Apple Silicon runtime execution requires an Apple Silicon host.
+
+The host daemon reports its installed CLI version and a bounded structured
+diagnostic tail to the account-owned Local runtime providers integration.
+Logs describe connection, capacity/offer, claim and execution outcomes; Agent
+OS does not receive raw stdout, local paths, command arguments or credentials.
+For startup failures or full local service output, use `agent-os logs`.

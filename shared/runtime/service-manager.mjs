@@ -66,6 +66,13 @@ export function manageService(action,runtime,id,{platform=process.platform,home=
         const f=join(to,name);copyFileSync(join(from,name),f);chmodSync(f,name==='agent-os-flock'?0o755:0o644);
       }
     }
+    if(runtime==='host'){
+      // Bind the running daemon version to the release actually copied, not
+      // the current symlink (which may change while this daemon is draining).
+      const version=JSON.parse(readFileSync(join(source,'package.json'),'utf8')).version;
+      if(typeof version!=='string'||!/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version))throw Error('Invalid CLI version');
+      writeFileSync(join(s.lib,'cli-version.json'),JSON.stringify({version}),{mode:0o600});
+    }
     if(linux){
       const units=join(home,'.config','systemd','user');mkdirSync(units,{recursive:true,mode:0o700});
       const name=['codex','host'].includes(runtime)?s.unit:`agent-os-${runtime}-provider@.service`;

@@ -54,7 +54,9 @@ try{
   }
   if(new Set(adapters.flatMap(a=>a.models.map(m=>validateModel(a.runtime,m)))).size>128)throw Error("Host catalog may contain at most 128 models");
   const adapter=new HostAdapter({root,adapters});
-  const service=new ParallelProviderService({url,providerId,token,environmentId:'host',adapter,journalPath:join(root,'provider-journal.json'),onError:code=>console.error(code)});
+  const installed=await readJson(new URL('../../cli-version.json',import.meta.url));
+  const cliVersion=installed?.version??JSON.parse(await readFile(new URL('../../package.json',import.meta.url),'utf8')).version;
+  const service=new ParallelProviderService({url,providerId,token,environmentId:'host',adapter,cliVersion,journalPath:join(root,'provider-journal.json'),onError:code=>console.error(code)});
   process.on('SIGTERM',()=>service.stop());process.on('SIGINT',()=>service.stop());
   const maintenance=await watchMaintenance(root,service);
   cleanups.push(maintenance);

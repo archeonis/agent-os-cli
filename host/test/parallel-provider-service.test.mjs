@@ -53,3 +53,29 @@ test('maintenance drains in-flight claim and blocks later offers including an as
     assert.equal(service.drained,true);
   }finally{await rm(root,{recursive:true,force:true});}
 });
+test('host reports installed CLI version and bounded diagnostic snapshots without raw output',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'parallel-diagnostics-')),sockets=[];
+  const service=new ParallelProviderService({url:'wss://example.test',providerId:randomUUID(),token:randomBytes(32).toString('base64url'),environmentId:'host',cliVersion:'0.8.2',journalPath:join(root,'journal.json'),websocket:()=>{const s=new Socket();sockets.push(s);return s;},adapter:{models:async()=>['claude:explicit-model'],canAcceptOffer:async()=>false},heartbeatMs:99999});
+  try{
+    await service.init();const connected=service.connectOnce(),s=sockets[0];s.open();
+    const hello=await s.expect(f=>f.type==='hello');
+    assert.equal(hello.diagnostics.cliVersion,'0.8.2');
+    assert.equal(hello.diagnostics.logs[0].code,'DAEMON_STARTED');
+    s.receive({type:'welcome',protocol:2,maxConcurrency:2});
+    await s.expect(f=>f.type==='ready');
+    const operationId=randomUUID();
+    await service.message(JSON.stringify({type:'offer',operationId,sessionId:randomUUID(),secret:'not-forwarded'}));
+    service.ping();
+    const snapshot=s.sent.at(-1).diagnostics;
+    assert.equal(snapshot.logs.at(-1).code,'OFFER_RUNTIME_BUSY');
+    assert.equal(snapshot.logs.at(-1).operationId,operationId);
+    assert.doesNotMatch(JSON.stringify(snapshot),/not-forwarded/);
+    service.ping();assert.ok(s.sent.at(-1).diagnostics,'Unacknowledged snapshots must be retried');
+    await service.message(JSON.stringify({type:'pong',diagnosticsReceived:true}));
+    service.ping();assert.deepEqual(s.sent.at(-1),{type:'ping'});
+    for(let i=0;i<100;i++)service.log('CLAIM_SENT',randomUUID(),'ARBITRARY_SECRET');
+    assert.equal(service.diagnostics().logs.length,64);
+    assert.doesNotMatch(JSON.stringify(service.diagnostics()),/ARBITRARY_SECRET/);
+    service.stop();await connected;
+  }finally{service.stop();await rm(root,{force:true,recursive:true});}
+});
