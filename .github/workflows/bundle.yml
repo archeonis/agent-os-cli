@@ -37,11 +37,11 @@ jobs:
       - name: Build and verify public runtime images
         run: |
           set -eux
-          docker build -f codex/Containerfile.local -t ghcr.io/archeonis/agent-os-codex:0.175.0 codex
-          docker build -f claude/Containerfile.base --build-arg CLAUDE_VERSION=2.1.352 -t ghcr.io/archeonis/agent-os-claude-base:2.1.352 claude
+          docker build --provenance=false --sbom=false -f codex/Containerfile.local -t ghcr.io/archeonis/agent-os-codex:0.175.0 codex
+          docker build --provenance=false --sbom=false -f claude/Containerfile.base --build-arg CLAUDE_VERSION=2.1.352 -t ghcr.io/archeonis/agent-os-claude-base:2.1.352 claude
           docker run --rm --entrypoint codex ghcr.io/archeonis/agent-os-codex:0.175.0 --version
           # Validate the official Claude install, but do not publish its binary.
-          docker build -f claude/Containerfile --build-arg CLAUDE_VERSION=2.1.352 -t agent-os-claude:verify claude
+          docker build --provenance=false --sbom=false -f claude/Containerfile --build-arg CLAUDE_VERSION=2.1.352 -t agent-os-claude:verify claude
           docker run --rm --entrypoint claude agent-os-claude:verify --version
       - name: Publish versioned images and latest channel
         env:
@@ -56,3 +56,10 @@ jobs:
           docker push ghcr.io/archeonis/agent-os-codex:latest
           docker push ghcr.io/archeonis/agent-os-claude-base:latest
           docker logout ghcr.io
+      - name: Verify anonymous image access
+        run: |
+          set -eux
+          empty_config="$(mktemp -d)"
+          export DOCKER_CONFIG="$empty_config"
+          docker pull ghcr.io/archeonis/agent-os-codex:latest
+          docker pull ghcr.io/archeonis/agent-os-claude-base:latest
