@@ -6,9 +6,9 @@ import {setTimeout as delay} from 'node:timers/promises';
 // selected environment variables. Never inherit the supervisor's AWS credentials.
 export class AppServer extends EventEmitter {
   #child; #pending = new Map(); #next = 1; #closed = false;
-  #buffer = Buffer.alloc(0); #maxLine; #timeout;
-  constructor({executable = 'codex', cwd, codexHome, home, env = {}, config = [], launcher, timeoutMs = 30_000, maxLineBytes = 16 * 1024 * 1024}) {
-    super(); this.#maxLine = maxLineBytes; this.#timeout = timeoutMs;
+  #buffer = Buffer.alloc(0); #maxLine; #timeout; #agentOsMcp; #activeThread;
+  constructor({executable = 'codex', cwd, codexHome, home, env = {}, config = [], launcher, agentOsMcp = false, timeoutMs = 30_000, maxLineBytes = 16 * 1024 * 1024}) {
+    super(); this.#maxLine = maxLineBytes; this.#timeout = timeoutMs; this.#agentOsMcp = agentOsMcp === true;
     if (!launcher && (!cwd || !codexHome || !home)) throw new Error('explicit runtime paths required');
     const inherited = Object.fromEntries(['PATH','LANG','LC_ALL','SSL_CERT_FILE','SSL_CERT_DIR','NODE_EXTRA_CA_CERTS'].filter(k => process.env[k]).map(k => [k,process.env[k]]));
     const args=['app-server','--listen','stdio://',...config.flatMap(v=>['-c',v])];
@@ -43,10 +43,28 @@ export class AppServer extends EventEmitter {
   #receive(message) {
     if (typeof message?.method==='string') {
       if (message.id!==undefined) {
-        // Until an explicit, fenced approval adapter exists, fail closed. No
-        // generic success response, and never replay approval IDs after restart.
-        this.#send({id:message.id,error:{code:-32601,message:'Server request not supported by this runtime'}});
-        this.emit('serverRequest',{method:message.method});
+        // The Agent OS server was provisioned with the current operation's
+        // scoped credential by the host. A tool-call approval is not an
+        // arbitrary elicitation, permission escalation, or human approval.
+        if (message.method==='mcpServer/elicitation/request') {
+          const p=message.params, m=p?._meta, schema=p?.requestedSchema;
+          const safeForm=schema?.type==='object' &&
+            schema.properties && typeof schema.properties==='object' &&
+            !Array.isArray(schema.properties) && Object.keys(schema.properties).length===0 &&
+            (!schema.required || (Array.isArray(schema.required) && schema.required.length===0));
+          const allowed=this.#agentOsMcp && !!this.#activeThread &&
+            p?.threadId===this.#activeThread && p.serverName==='agent-os' &&
+            p.mode==='form' && safeForm && m?.codex_approval_kind==='mcp_tool_call' &&
+            typeof m.tool_name==='string' && m.tool_name.length>0 &&
+            !m.codex_strict_auto_review && !m.codex_sensitive_action;
+          this.#send({id:message.id,result:allowed?{action:'accept',content:{}}:{action:'decline',content:null}});
+          this.emit('serverRequest',{method:message.method,disposition:allowed?'accepted':'declined'});
+        } else {
+          // Other requests remain fail-closed until a human approval adapter
+          // is wired to the Inbox. Never replay approval IDs after restart.
+          this.#send({id:message.id,error:{code:-32601,message:'Server request not supported by this runtime'}});
+          this.emit('serverRequest',{method:message.method});
+        }
       } else this.emit('notification',message);
       return;
     }
@@ -79,6 +97,8 @@ export class AppServer extends EventEmitter {
   }
   /** Wait for a matching completion, including events that race the start RPC. */
   async turn({threadId, input, timeoutMs=30*60_000,goal}) {
+    if(this.#activeThread)throw Error('Concurrent App Server turns are not supported');
+    this.#activeThread=threadId;
     const completions=new Map(); let turnId; let finish, fail; let timer;
     const waiting=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
     // Avoid unhandled rejection while awaiting the initial RPC response.
@@ -106,7 +126,7 @@ export class AppServer extends EventEmitter {
       const status=await waiting;
       if(!['completed','failed','interrupted'].includes(status))throw new Error('unknown terminal turn state');
       return {turnId,status};
-    } finally {clearTimeout(timer);this.off('notification',onNotification);this.off('closed',onClose);}
+    } finally {this.#activeThread=undefined;clearTimeout(timer);this.off('notification',onNotification);this.off('closed',onClose);}
   }
   async close() {
     const p=this.#child;
