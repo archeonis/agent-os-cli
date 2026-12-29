@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/archeonis/agent-os-cli/compare/v0.7.0...v0.7.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* handle Codex runtime approvals and AgentOS tool calls ([52a1b32](https://github.com/archeonis/agent-os-cli/commit/52a1b32ed13f26fd05251ac23762d87abf0af442))
+
 ## [0.7.0](https://github.com/archeonis/agent-os-cli/compare/v0.6.0...v0.7.0) (2026-12-29)
 
 
