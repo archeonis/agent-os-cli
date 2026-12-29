@@ -58,7 +58,7 @@ export async function installAntigravityRuntime({engine,baseImage,exec=defaultEx
   const dir=await mkdtemp(join(tmpdir(),'agent-os-antigravity-'));
   try{
     await writeFile(join(dir,'Containerfile'),`FROM ${base}
-RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/install-agy.sh && bash /tmp/install-agy.sh --skip-aliases --skip-path && install -m 755 /root/.local/bin/agy /usr/local/bin/agy && rm -rf /tmp/install-agy.sh /root/.local && agy --version
+RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/install-agy.sh && bash /tmp/install-agy.sh --dir /usr/local/bin && rm -f /tmp/install-agy.sh && agy --version
 LABEL io.agent-os.base-id="${hash}"
 `,{mode:0o600});
     await exec(engine,['build','--no-cache','-f',join(dir,'Containerfile'),'-t',local,dir]);

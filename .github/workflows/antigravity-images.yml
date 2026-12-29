@@ -41,6 +41,8 @@ jobs:
           docker build --provenance=false --sbom=false -f antigravity/Containerfile.base -t agent-os-antigravity-base:local antigravity
           docker build --provenance=false --sbom=false -f antigravity/Containerfile -t agent-os-antigravity:verify antigravity
           docker run --rm --entrypoint agy agent-os-antigravity:verify --version
+          docker run --rm --entrypoint agy agent-os-antigravity:verify --help
+          docker run --rm --entrypoint agy agent-os-antigravity:verify login --help
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           mkdir "$tmp"/{home,auth,workspace}
