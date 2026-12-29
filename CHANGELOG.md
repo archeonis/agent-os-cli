@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/archeonis/agent-os-cli/compare/v0.9.0...v0.9.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* support concurrent Codex sessions with a single native refresh owner ([d709fd1](https://github.com/archeonis/agent-os-cli/commit/d709fd135a73f80dac84a7ed00f773273deea44c))
+
 ## [0.9.0](https://github.com/archeonis/agent-os-cli/compare/v0.8.1...v0.9.0) (2026-12-29)
 
 
