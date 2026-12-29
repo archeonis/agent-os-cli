@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/archeonis/agent-os-cli/compare/v0.8.1...v0.9.0) (2026-12-29)
+
+
+### Features
+
+* report running CLI version and bounded provider diagnostics ([6a59dd3](https://github.com/archeonis/agent-os-cli/commit/6a59dd3e0c0cdc6e270d1f862714cab406fc58c7))
+
 ## [0.8.1](https://github.com/archeonis/agent-os-cli/compare/v0.8.0...v0.8.1) (2026-12-29)
 
 
