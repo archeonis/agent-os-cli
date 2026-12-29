@@ -1,0 +1,89 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {mkdtemp,readFile,writeFile,rename,rm,mkdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {engineEnv,detectEngine} from './container-engine.mjs';
+
+const versionPattern=/^\d+\.\d+\.\d+$/;
+const imageId=/^(?:sha256:)?[a-f0-9]{64}$/;
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const registries={codex:'ghcr.io/archeonis/agent-os-codex',claude:'ghcr.io/archeonis/agent-os-claude-base'};
+const execAsync=promisify(execFile);
+const defaultExec=async (engine,args)=> (await execAsync(engine,args,{env:engineEnv(),timeout:20*60_000,maxBuffer:4*1024*1024,encoding:'utf8'})).stdout;
+const inspect=async (engine,ref,exec)=>{
+  const raw=JSON.parse(await exec(engine,['image','inspect',ref]));
+  const item=raw[0],labels=item?.Config?.Labels??{};
+  if(!imageId.test(item?.Id??''))throw Error('Invalid image ID');
+  return {image:item.Id,labels};
+};
+
+export async function pullRuntimeImage({engine,runtime,channel='latest',exec=defaultExec}){
+  if(!['docker','podman'].includes(engine)||!Object.hasOwn(registries,runtime)||!(channel==='latest'||versionPattern.test(channel)))throw Error('Invalid runtime image channel');
+  const ref=registries[runtime]+':'+channel;
+  await exec(engine,['pull',ref]);
+  const remote=await inspect(engine,ref,exec);
+  const version=remote.labels['org.opencontainers.image.version'];
+  if(remote.labels['io.agent-os.runtime']!==runtime||remote.labels['io.agent-os.protocol']!=='1'||!versionPattern.test(version??'')||(channel!=='latest'&&version!==channel))throw Error('Incompatible registry image');
+  if(runtime==='codex')return {image:remote.image,runtimeVersion:'codex-'+version};
+  // GHCR publishes only the base; fetch the unmodified official Claude CLI
+  // into a local image layer. No provider, GitHub or subscription token enters the build.
+  const hash=remote.image.replace(/^sha256:/,'');
+  const base='localhost/agent-os-claude-base:'+hash;
+  const local='localhost/agent-os-claude:'+version+'-'+hash;
+  try{
+    const existing=await inspect(engine,local,exec);
+    if(existing.labels['io.agent-os.base-id']===hash&&existing.labels['org.opencontainers.image.version']===version)return {image:existing.image,runtimeVersion:'claude-'+version};
+  }catch{}
+  await exec(engine,['tag',remote.image,base]);
+  const dir=await mkdtemp(join(tmpdir(),'agent-os-runtime-'));
+  try{
+    await writeFile(join(dir,'Containerfile'),`FROM ${base}\nRUN npm install --global --no-audit --no-fund @anthropic-ai/claude-code@${version} && claude --version\nLABEL io.agent-os.base-id="${hash}"\nENTRYPOINT ["claude"]\n`,{mode:0o600});
+    await exec(engine,['build','-f',join(dir,'Containerfile'),'-t',local,dir]);
+    const image=await inspect(engine,local,exec);
+    if(image.labels['io.agent-os.base-id']!==hash||image.labels['org.opencontainers.image.version']!==version)throw Error('Invalid local Claude image');
+    return {image:image.image,runtimeVersion:'claude-'+version};
+  }finally{await rm(dir,{recursive:true,force:true});}
+}
+
+export function startImageUpdates({root,runtime,engine=process.env.AGENT_OS_CONTAINER_ENGINE??'podman',fallback,intervalMs=6*60*60_000,pull=pullRuntimeImage,log=console.error,enabled=process.env.AGENT_OS_IMAGE_UPDATES!=='0'}){
+  const file=join(root,'image-update.json');
+  let active=false,stopped=false;
+  const valid=x=>x&&imageId.test(x.image??'')&&new RegExp('^'+runtime+'-\\d+\\.\\d+\\.\\d+$').test(x.runtimeVersion??'');
+  async function refresh(){
+    if(!enabled||active||stopped)return;
+    active=true;
+    try{
+      const latest=await pull({engine,runtime});
+      if(!valid(latest))throw Error('Invalid downloaded runtime');
+      await mkdir(root,{recursive:true,mode:0o700});
+      const tmp=file+'.'+randomUUID();
+      try{await writeFile(tmp,JSON.stringify(latest),{mode:0o600,flag:'wx'});await rename(tmp,file);}finally{await rm(tmp,{force:true});}
+      log('Runtime image update available: '+latest.runtimeVersion);
+    }catch{log('Runtime image refresh failed; retaining previous image');}finally{active=false;}
+  }
+  async function select(job){
+    if(!uuid.test(job.sessionId??''))throw Error('Invalid session ID');
+    // Keep an existing session on the exact image/version it began with.
+    try{
+      const state=JSON.parse(await readFile(join(root,job.sessionId,'state.json'),'utf8'));
+      if(state.sessionId!==job.sessionId||(!valid(state)&&!(state.image===fallback.image&&state.runtimeVersion===fallback.runtimeVersion)))throw Error('Invalid pinned session image');
+      return {image:state.image,runtimeVersion:state.runtimeVersion};
+    }catch(e){if(e.code!=='ENOENT')throw e;}
+    if(enabled)try{const cached=JSON.parse(await readFile(file,'utf8'));if(valid(cached))return cached;}catch{}
+    return fallback;
+  }
+  const timer=enabled?setInterval(refresh,intervalMs):null;timer?.unref();
+  if(enabled)void refresh();
+  return {select,refresh,stop:()=>{stopped=true;if(timer)clearInterval(timer);}};
+}
+
+if(process.argv[1]?.endsWith('/image-updater.mjs')){
+  try{
+    const [runtime,requested,channel='latest']=process.argv.slice(2);
+    const engine=detectEngine(requested).name;
+    const r=await pullRuntimeImage({engine,runtime,channel});
+    console.log(r.image+' '+r.runtimeVersion.slice(runtime.length+1));
+  }catch{console.error('Registry image unavailable; use local build fallback');process.exitCode=1;}
+}

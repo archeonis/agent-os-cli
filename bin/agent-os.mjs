@@ -7,7 +7,7 @@ import {join,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createInterface} from 'node:readline/promises';
 
-const VERSION='0.2.0', CLAUDE_VERSION='2.1.352';
+const VERSION='0.3.0', CLAUDE_VERSION='2.1.352';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const runtimes=new Set(['codex','claude']);

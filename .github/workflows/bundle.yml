@@ -2,12 +2,13 @@ name: Agent OS CLI CI
 on:
   push:
     branches: [main]
-    paths: ['**']
   workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
 permissions:
   contents: read
 jobs:
-  bundle:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,13 +16,6 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci && npm run check && npm test
-      - name: Build and verify both official runtime images
-        run: |
-          set -eux
-          docker build -f codex/Containerfile.local -t agent-os-codex:0.175.0 codex
-          docker build -f claude/Containerfile --build-arg CLAUDE_VERSION=2.1.352 -t agent-os-claude:2.1.352 claude
-          docker run --rm --entrypoint codex agent-os-codex:0.175.0 --version
-          docker run --rm --entrypoint claude agent-os-claude:2.1.352 --version
       - name: Package CLI source and runtime recipes
         run: npm pack
       - uses: actions/upload-artifact@v4
@@ -29,3 +23,36 @@ jobs:
           name: agent-os-cli-source
           path: archeonis-agent-os-cli-*.tgz
           if-no-files-found: error
+  images:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-runtime-images
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify public runtime images
+        run: |
+          set -eux
+          docker build -f codex/Containerfile.local -t ghcr.io/archeonis/agent-os-codex:0.175.0 codex
+          docker build -f claude/Containerfile.base --build-arg CLAUDE_VERSION=2.1.352 -t ghcr.io/archeonis/agent-os-claude-base:2.1.352 claude
+          docker run --rm --entrypoint codex ghcr.io/archeonis/agent-os-codex:0.175.0 --version
+          # Validate the official Claude install, but do not publish its binary.
+          docker build -f claude/Containerfile --build-arg CLAUDE_VERSION=2.1.352 -t agent-os-claude:verify claude
+          docker run --rm --entrypoint claude agent-os-claude:verify --version
+      - name: Publish versioned images and latest channel
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag ghcr.io/archeonis/agent-os-codex:0.175.0 ghcr.io/archeonis/agent-os-codex:latest
+          docker tag ghcr.io/archeonis/agent-os-claude-base:2.1.352 ghcr.io/archeonis/agent-os-claude-base:latest
+          docker push ghcr.io/archeonis/agent-os-codex:0.175.0
+          docker push ghcr.io/archeonis/agent-os-claude-base:2.1.352
+          docker push ghcr.io/archeonis/agent-os-codex:latest
+          docker push ghcr.io/archeonis/agent-os-claude-base:latest
+          docker logout ghcr.io

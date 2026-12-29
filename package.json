@@ -1,6 +1,6 @@
 {
   "name": "@archeonis/agent-os-cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Agent OS CLI: local runtime providers and authorized MCP connection",
   "type": "module",
   "private": true,
@@ -24,7 +24,8 @@
     "README.md",
     "codex/system-prompt.txt",
     "claude/system-prompt.txt",
-    "images/"
+    "images/",
+    "claude/Containerfile.base"
   ],
   "scripts": {
     "check": "find bin shared/runtime codex/runtime claude/runtime -name '*.mjs' -print0 | xargs -0 -n1 node --check",

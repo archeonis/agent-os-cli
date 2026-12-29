@@ -3,6 +3,7 @@ import {join,resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {ProviderService} from './provider-service.mjs';
 import {ClaudeAdapter} from './claude-adapter.mjs';
+import {startImageUpdates} from '../../shared/runtime/image-updater.mjs';
 import {acquireHostLock} from './host-lock.mjs';
 
 const providerId=process.env.AGENT_OS_PROVIDER_ID;
@@ -19,8 +20,9 @@ const trustedMcpUrl=process.env.AGENT_OS_MCP_URL??'https://agent-os.archeonis.de
 await mkdir(root,{recursive:true,mode:0o700});
 const unlock=await acquireHostLock(join(root,'provider.guard'),'Claude provider already active');
 try{
-  const adapter=new ClaudeAdapter({root,environmentId,image,runtimeVersion,subscriptionToken,trustedMcpUrl});
+  const updates=startImageUpdates({root,runtime:'claude',fallback:{image,runtimeVersion}});
+  const adapter=new ClaudeAdapter({root,environmentId,image,runtimeVersion,selectImage:updates.select,subscriptionToken,trustedMcpUrl});
   const service=new ProviderService({url:process.env.AGENT_OS_PROVIDER_URL,providerId,token,environmentId,adapter,journalPath:join(root,'provider-journal.json'),onError:code=>console.error(code)});
   process.on('SIGTERM',()=>service.stop());process.on('SIGINT',()=>service.stop());
-  await service.run();
+  try{await service.run();}finally{updates.stop();}
 }finally{await unlock();}

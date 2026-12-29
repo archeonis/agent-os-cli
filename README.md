@@ -9,7 +9,12 @@ Node.js 22+, systemd user services, flock, Git and either rootless Podman or a l
     npm install --global --prefix "$HOME/.local" .
     export PATH="$HOME/.local/bin:$PATH"
 
-The public repository publishes source and container build recipes. Missing images are built on first use, requiring registry/package access. The CLI also supports a separately supplied image-bundled package with engine-loadable image archives and checksums; such a package does not pull agent images separately. npm dependency installation can still require network access. Images contain official runtime binaries and Agent OS bootstrap instructions. Public CI builds and verifies the images but does not redistribute the third-party binaries.
+Runtime images are distributed via GitHub Container Registry:
+
+- `ghcr.io/archeonis/agent-os-codex:latest` contains the official Codex binary and Agent OS instructions.
+- `ghcr.io/archeonis/agent-os-claude-base:latest` contains the Claude runtime base and instructions. The CLI installs the pinned, unmodified official Claude Code package into a local image layer automatically (no publicly redistributed Claude binary).
+
+The daemon checks the latest compatible Agent OS registry channel on startup and every six hours, pulling missing layers in the background. New sessions use the downloaded immutable image ID; existing sessions retain the version and image ID stored in their state. The previous image is retained if a download fails. Do not prune images used by saved sessions. The registry publishes tested versions, not arbitrary upstream releases. Disable periodic updates with `AGENT_OS_IMAGE_UPDATES=0` in the provider's environment file. Source recipes and existing image bundles remain fallback options. The release workflow currently builds Linux x86_64 images; other architectures may need a local build.
 
 ## Connect
 

@@ -51,7 +51,7 @@ env_file=$(mktemp "$config/.provider-env.XXXXXX")
 trap 'rm -f -- "$token_file" "$env_file"' EXIT
 printf '%s\n' "$provider_token" > "$token_file"
 unset provider_token
-printf 'AGENT_OS_PROVIDER_ID=%s\nAGENT_OS_PROVIDER_URL=%s\nAGENT_OS_ENVIRONMENT_ID=%s\nAGENT_OS_MCP_URL=https://agent-os.archeonis.dev/mcp\nAGENT_OS_CONTAINER_ENGINE=%s\nAGENT_OS_LOCAL_IMAGE=%s\n' "$id" "$url" "$environment" "$engine" "$image" > "$env_file"
+printf 'AGENT_OS_PROVIDER_ID=%s\nAGENT_OS_PROVIDER_URL=%s\nAGENT_OS_ENVIRONMENT_ID=%s\nAGENT_OS_MCP_URL=https://agent-os.archeonis.dev/mcp\nAGENT_OS_CONTAINER_ENGINE=%s\nAGENT_OS_LOCAL_IMAGE=%s\nAGENT_OS_CODEX_VERSION=codex-%s\n' "$id" "$url" "$environment" "$engine" "$image" "$version" > "$env_file"
 chmod 600 "$token_file" "$env_file"
 state=$(systemctl --user is-active agent-os-provider.service 2>/dev/null || true)
 case "$state" in inactive|failed|unknown) ;; *) echo 'Provider became active; existing configuration was not changed.' >&2; exit 1 ;; esac

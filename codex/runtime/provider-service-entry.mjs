@@ -3,6 +3,7 @@ import {join,resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {ProviderService} from './provider-service.mjs';
 import {CodexAdapter} from './codex-adapter.mjs';
+import {startImageUpdates} from '../../shared/runtime/image-updater.mjs';
 import {CodexAccount,DEFAULT_CODEX_IMAGE} from './codex-account.mjs';
 const root=resolve(process.env.AGENT_OS_LOCAL_ROOT??join(homedir(),'.local','share','agent-os-runtime'));
 const providerId=process.env.AGENT_OS_PROVIDER_ID;
@@ -21,7 +22,9 @@ const prepare=async job=>{
     return {authorized:true,mcp:job.mcp,release:await account.stage(job.sessionId)};
   }catch{return {authorized:false};}
 };
-const adapter=new CodexAdapter({root,environmentId,image,prepare,available:()=>account.available()});
+const runtimeVersion=process.env.AGENT_OS_CODEX_VERSION??'codex-0.175.0';
+const updates=startImageUpdates({root,runtime:'codex',fallback:{image,runtimeVersion}});
+const adapter=new CodexAdapter({root,environmentId,image,runtimeVersion,selectImage:updates.select,prepare,available:()=>account.available()});
 const service=new ProviderService({url:process.env.AGENT_OS_PROVIDER_URL,providerId,token,environmentId,adapter,journalPath:join(root,'provider-journal.json'),onError:code=>console.error(code)});
 process.on('SIGTERM',()=>service.stop());process.on('SIGINT',()=>service.stop());
-await service.run();
+try{await service.run();}finally{updates.stop();}

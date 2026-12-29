@@ -12,14 +12,15 @@ const approvedTools=[
 ].map(name=>'agent-os/'+name);
 
 export class ClaudeAdapter{
-  constructor({root,environmentId,image,runtimeVersion,subscriptionToken,trustedMcpUrl,knownMcpTools=approvedTools,createProvider=options=>new LocalProvider(options)}){
-    Object.assign(this,{root,environmentId,image,runtimeVersion,subscriptionToken,trustedMcpUrl,knownMcpTools,createProvider});
+  constructor({root,environmentId,image,runtimeVersion,selectImage,subscriptionToken,trustedMcpUrl,knownMcpTools=approvedTools,createProvider=options=>new LocalProvider(options)}){
+    Object.assign(this,{root,environmentId,image,runtimeVersion,selectImage,subscriptionToken,trustedMcpUrl,knownMcpTools,createProvider});
   }
   async execute(job,{emit}){
     if(job.environmentId!==this.environmentId)throw Error('environment mismatch');
     if(job.kind==='stop')return {status:'failed',code:'STOP_REQUIRES_SAFE_BOUNDARY'};
     if(!['start','resume'].includes(job.kind)||!job.mcp||job.mcp.url!==this.trustedMcpUrl||!/^rp1_[A-Za-z0-9_-]{118}$/.test(job.mcp.token??''))return {status:'failed',code:'BOOTSTRAP_NOT_AUTHORIZED'};
-    const provider=this.createProvider({root:this.root,image:this.image,runtime:'claude',runtimeVersion:this.runtimeVersion,subscriptionToken:this.subscriptionToken,knownMcpTools:this.knownMcpTools,onEvent:async event=>emit(event)});
+    const selected=await this.selectImage?.(job)??{image:this.image,runtimeVersion:this.runtimeVersion};
+    const provider=this.createProvider({root:this.root,image:selected.image,runtime:'claude',runtimeVersion:selected.runtimeVersion,subscriptionToken:this.subscriptionToken,knownMcpTools:this.knownMcpTools,onEvent:async event=>emit(event)});
     const result=await provider.run({kind:job.kind,sessionId:job.sessionId,operationId:job.operationId,input:[{type:'text',text:job.prompt}],mcp:job.mcp});
     return {status:result.status};
   }
