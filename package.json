@@ -1,6 +1,6 @@
 {
   "name": "@archeonis/agent-os-cli",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Agent OS CLI: local runtime providers and authorized MCP connection",
   "type": "module",
   "private": true,

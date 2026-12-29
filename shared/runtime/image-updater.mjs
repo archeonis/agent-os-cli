@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {engineEnv,detectEngine} from './container-engine.mjs';
+import {acquireHostLock} from './host-lock.mjs';
 
 const versionPattern=/^\d+\.\d+\.\d+$/;
 const imageId=/^(?:sha256:)?[a-f0-9]{64}$/;
@@ -47,19 +48,32 @@ export async function pullRuntimeImage({engine,runtime,channel='latest',exec=def
   }finally{await rm(dir,{recursive:true,force:true});}
 }
 
+const validRuntime=(runtime,x)=>x&&imageId.test(x.image??'')&&new RegExp('^'+runtime+'-\\d+\\.\\d+\\.\\d+$').test(x.runtimeVersion??'');
+
+// Shared synchronous-to-caller path for manual updates and daemon refreshes.
+// Serialize writers across processes; the cache is visible only after a full pull.
+export async function refreshRuntimeImage({root,runtime,engine,pull=pullRuntimeImage,waitSeconds=0}){
+  if(!Object.hasOwn(registries,runtime))throw Error('Choose codex or claude');
+  await mkdir(root,{recursive:true,mode:0o700});
+  const unlock=await acquireHostLock(join(root,'image-update.guard'),'Runtime image update already running',waitSeconds);
+  try{
+    const latest=await pull({engine,runtime});
+    if(!validRuntime(runtime,latest))throw Error('Invalid downloaded runtime');
+    const file=join(root,'image-update.json'),tmp=file+'.'+randomUUID();
+    try{await writeFile(tmp,JSON.stringify(latest),{mode:0o600,flag:'wx'});await rename(tmp,file);}finally{await rm(tmp,{force:true});}
+    return latest;
+  }finally{await unlock();}
+}
+
 export function startImageUpdates({root,runtime,engine=process.env.AGENT_OS_CONTAINER_ENGINE??'podman',fallback,intervalMs=6*60*60_000,pull=pullRuntimeImage,log=console.error,enabled=process.env.AGENT_OS_IMAGE_UPDATES!=='0'}){
   const file=join(root,'image-update.json');
   let active=false,stopped=false;
-  const valid=x=>x&&imageId.test(x.image??'')&&new RegExp('^'+runtime+'-\\d+\\.\\d+\\.\\d+$').test(x.runtimeVersion??'');
+  const valid=x=>validRuntime(runtime,x);
   async function refresh(){
     if(!enabled||active||stopped)return;
     active=true;
     try{
-      const latest=await pull({engine,runtime});
-      if(!valid(latest))throw Error('Invalid downloaded runtime');
-      await mkdir(root,{recursive:true,mode:0o700});
-      const tmp=file+'.'+randomUUID();
-      try{await writeFile(tmp,JSON.stringify(latest),{mode:0o600,flag:'wx'});await rename(tmp,file);}finally{await rm(tmp,{force:true});}
+      const latest=await refreshRuntimeImage({root,runtime,engine,pull});
       log('Runtime image update available: '+latest.runtimeVersion);
     }catch{log('Runtime image refresh failed; retaining previous image');}finally{active=false;}
   }
@@ -71,7 +85,7 @@ export function startImageUpdates({root,runtime,engine=process.env.AGENT_OS_CONT
       if(state.sessionId!==job.sessionId||(!valid(state)&&!(state.image===fallback.image&&state.runtimeVersion===fallback.runtimeVersion)))throw Error('Invalid pinned session image');
       return {image:state.image,runtimeVersion:state.runtimeVersion};
     }catch(e){if(e.code!=='ENOENT')throw e;}
-    if(enabled)try{const cached=JSON.parse(await readFile(file,'utf8'));if(valid(cached))return cached;}catch{}
+    try{const cached=JSON.parse(await readFile(file,'utf8'));if(valid(cached))return cached;}catch{}
     return fallback;
   }
   const timer=enabled?setInterval(refresh,intervalMs):null;timer?.unref();

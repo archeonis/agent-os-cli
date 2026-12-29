@@ -48,3 +48,18 @@ test('existing sessions stay on old immutable image; new sessions select success
     await assert.rejects(updates.select({sessionId:'../etc'}),/Invalid session ID/);
   }finally{updates.stop();await rm(root,{recursive:true,force:true});}
 });
+
+test('manual refresh activates a new image even with auto refresh disabled',async()=>{
+ const {refreshRuntimeImage}=await import('../shared/runtime/image-updater.mjs');
+ const root=await mkdtemp(join(tmpdir(),'manual-update-test-'));
+ const fallback={image:a,runtimeVersion:'codex-1.2.3'};
+ const latest={image:b,runtimeVersion:'codex-1.2.4'};
+ const daemon=startImageUpdates({root,runtime:'codex',engine:'docker',fallback,enabled:false});
+ try{
+  assert.deepEqual(await daemon.select({sessionId:next}),fallback);
+  assert.deepEqual(await refreshRuntimeImage({root,runtime:'codex',engine:'docker',pull:async()=>latest}),latest);
+  assert.deepEqual(await daemon.select({sessionId:next}),latest);
+  await assert.rejects(refreshRuntimeImage({root,runtime:'codex',engine:'docker',pull:async()=>{throw Error('offline');}}),/offline/);
+  assert.deepEqual(await daemon.select({sessionId:next}),latest);
+ }finally{daemon.stop();await rm(root,{recursive:true,force:true});}
+});

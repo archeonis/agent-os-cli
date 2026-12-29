@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
-import {existsSync,readdirSync,realpathSync} from 'node:fs';
+import {existsSync,readdirSync,realpathSync,readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {join,dirname} from 'node:path';
+import {join,dirname,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createInterface} from 'node:readline/promises';
 
-const VERSION='0.3.0', CLAUDE_VERSION='2.1.352';
+const VERSION='0.3.1', CLAUDE_VERSION='2.1.352';
+import {refreshRuntimeImage} from '../shared/runtime/image-updater.mjs';
+import {detectEngine} from '../shared/runtime/container-engine.mjs';
+
 const root=fileURLToPath(new URL('../',import.meta.url));
 const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const runtimes=new Set(['codex','claude']);
@@ -18,6 +21,8 @@ export const help=()=>`Agent OS CLI ${VERSION}
   agent-os connect codex [PROVIDER_ID WSS_URL ENVIRONMENT] [--engine auto|docker|podman]
   agent-os connect claude [PROVIDER_ID WSS_URL ENVIRONMENT] [--engine auto|docker|podman]
   agent-os login codex|claude
+  agent-os update codex
+  agent-os update claude [PROVIDER_ID]
   agent-os start|stop|restart|status|logs codex [PROVIDER_ID]
   agent-os start|stop|restart|status|logs claude [PROVIDER_ID]
   agent-os list
@@ -78,7 +83,27 @@ async function promptRegistration(runtime){
     return [id,url,env||undefined];
   }finally{rl.close();}
 }
-export async function main(argv,{run=invoke,write=console.log,info=console.error}={}){
+export function updateTarget(runtime,id,home=homedir()){
+  if(!runtimes.has(runtime))throw Error('Choose codex or claude');
+  if(runtime==='codex'&&id)throw Error('Codex uses a single local registration');
+  if(runtime==='claude'){
+    if(!id){const ids=claudeRegistrations(join(home,'.config','agent-os-claude-provider'));if(ids.length===1)id=ids[0];}
+    if(!idPattern.test(id??''))throw Error('Specify the Claude provider UUID (agent-os list)');
+  }
+  const config=runtime==='codex'?join(home,'.config','agent-os-provider','provider.env'):join(home,'.config','agent-os-claude-provider',id,'provider.env');
+  if(!existsSync(config))throw Error('Connect this provider before updating its image');
+  // Read only generated environment fields. Do not source executable shell code.
+  const values=Object.fromEntries(readFileSync(config,'utf8').split(/\r?\n/).flatMap(line=>{
+    const m=/^\s*(AGENT_OS_CONTAINER_ENGINE|AGENT_OS_LOCAL_ROOT|AGENT_OS_CLAUDE_ROOT)=(.*)$/.exec(line);
+    if(!m)return [];
+    let v=m[2].trim();if((v.startsWith('"')&&v.endsWith('"'))||(v.startsWith("'")&&v.endsWith("'")))v=v.slice(1,-1);
+    return [[m[1],v]];
+  }));
+  const stateRoot=runtime==='codex'?(values.AGENT_OS_LOCAL_ROOT||join(home,'.local','share','agent-os-runtime')):(values.AGENT_OS_CLAUDE_ROOT||join(home,'.local','share','agent-os-claude',id));
+  if(!stateRoot.startsWith('/'))throw Error('Provider state root must be absolute');
+  return {root:resolve(stateRoot),engine:values.AGENT_OS_CONTAINER_ENGINE||'podman',runtime};
+}
+export async function main(argv,{run=invoke,write=console.log,info=console.error,resolveUpdate=updateTarget,detect=detectEngine,update=refreshRuntimeImage}={}){
   const [command,runtime,...raw]=argv;
   if(raw.includes('--native'))throw Error('Native agent execution is no longer supported');
   let engine='auto';
@@ -93,6 +118,15 @@ export async function main(argv,{run=invoke,write=console.log,info=console.error
     if(existsSync(join(homedir(),'.config','agent-os-provider','provider.env')))write('codex (container)');
     for(const id of claudeRegistrations())write(`claude ${id} (container)`);
     for(const kind of runtimes)for(const id of nativeRegistrations(kind))write(`${kind} ${id} (legacy native; stop manually and reconnect using a new container provider)`);
+    return 0;
+  }
+  if(command==='update'){
+    if(rest.length>1||raw.includes('--engine'))throw Error('Usage: agent-os update codex|claude [PROVIDER_ID]; uses the registered engine');
+    const target=resolveUpdate(runtime,rest[0]);
+    const selected=detect(target.engine).name;
+    info('Downloading '+runtime+' runtime image now ('+selected+')…');
+    const latest=await update({...target,engine:selected,waitSeconds:45*60});
+    write('Ready: '+latest.runtimeVersion+' ('+latest.image+'). New sessions will use this image.');
     return 0;
   }
   if(command==='login'){

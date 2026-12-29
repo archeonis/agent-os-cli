@@ -14,7 +14,14 @@ Runtime images are distributed via GitHub Container Registry:
 - `ghcr.io/archeonis/agent-os-codex:latest` contains the official Codex binary and Agent OS instructions.
 - `ghcr.io/archeonis/agent-os-claude-base:latest` contains the Claude runtime base and instructions. The CLI installs the pinned, unmodified official Claude Code package into a local image layer automatically (no publicly redistributed Claude binary).
 
-The daemon checks the latest compatible Agent OS registry channel on startup and every six hours, pulling missing layers in the background. New sessions use the downloaded immutable image ID; existing sessions retain the version and image ID stored in their state. The previous image is retained if a download fails. Do not prune images used by saved sessions. The registry publishes tested versions, not arbitrary upstream releases. Disable periodic updates with `AGENT_OS_IMAGE_UPDATES=0` in the provider's environment file. Source recipes and existing image bundles remain fallback options. The release workflow currently builds Linux x86_64 images; other architectures may need a local build.
+The daemon checks the latest compatible Agent OS registry channel on startup and every six hours, pulling missing layers in the background. New sessions use the downloaded immutable image ID; existing sessions retain the version and image ID stored in their state. The previous image is retained if a download fails. Do not prune images used by saved sessions. The registry publishes tested versions, not arbitrary upstream releases. To download the current registry image immediately and wait until it is ready, run:
+
+```sh
+agent-os update codex
+agent-os update claude             # add provider UUID if multiple Claude registrations
+```
+
+The command uses the registered container engine, updates the shared image cache without restarting the daemon, and reports failure with a nonzero exit code. Disable automatic periodic updates (manual updates remain available) with `AGENT_OS_IMAGE_UPDATES=0` in the provider's environment file. Source recipes and existing image bundles remain fallback options. The release workflow currently builds Linux x86_64 images; other architectures may need a local build.
 
 ## Connect
 

@@ -37,3 +37,16 @@ test('default connects via container installer and supports explicit Docker',asy
  assert.equal(calls[0][2].env.AGENT_OS_CONTAINER_ENGINE,'docker');
  await assert.rejects(main(['connect','claude',id,url,'--native'],{run}),/no longer supported/);
 });
+
+test('manual update downloads immediately using the registered engine and waits for success',async()=>{
+ const calls=[];const target={root:'/tmp/agent-os-test',engine:'docker',runtime:'claude'};
+ const output=[];
+ const result=await main(['update','claude',id],{
+  resolveUpdate:(runtime,provider)=>{assert.equal(runtime,'claude');assert.equal(provider,id);return target;},
+  detect:engine=>({name:engine}),
+  update:async options=>{calls.push(options);return {runtimeVersion:'claude-1.2.3',image:'sha256:'+'a'.repeat(64)};},
+  write:text=>output.push(text),info:()=>{}
+ });
+ assert.equal(result,0);assert.equal(calls.length,1);assert.equal(calls[0].engine,'docker');assert.match(output[0],/Ready: claude-1.2.3/);
+ await assert.rejects(main(['update','claude',id],{resolveUpdate:()=>target,detect:()=>({name:'docker'}),update:async()=>{throw Error('offline');},info:()=>{}}),/offline/);
+});
