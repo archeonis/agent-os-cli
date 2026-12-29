@@ -13,7 +13,7 @@ const approvedTools=[
 ].map(name=>'agent-os/'+name);
 
 export class CodexAdapter {
-  constructor({root,image,runtimeVersion='codex-0.175.0',selectImage,environmentId,knownMcpTools=approvedTools,prepare,available,createCheckout=checkoutOperation,createProvider=options=>new LocalProvider(options)}){Object.assign(this,{root,image,runtimeVersion,selectImage,environmentId,knownMcpTools,prepare,available,createCheckout,createProvider});}
+  constructor({root,image,runtimeVersion='codex-0.175.0',selectImage,environmentId,knownMcpTools=approvedTools,prepare,available,parallelSafe=false,createCheckout=checkoutOperation,createProvider=options=>new LocalProvider(options)}){Object.assign(this,{root,image,runtimeVersion,selectImage,environmentId,knownMcpTools,prepare,available,parallelSafe,createCheckout,createProvider});}
   async execute(job,{emit}){
     if(job.environmentId!==this.environmentId)throw Error('environment mismatch');
     // Explicit, trusted bootstrap is required. Never run a model with a missing
@@ -34,7 +34,7 @@ export class CodexAdapter {
       try{if(job.assignmentId||job.environmentId==='host')checkout=this.createCheckout(job,prepared.mcp);}
       catch{safe=true;return {status:'failed',code:'BOOTSTRAP_NOT_AUTHORIZED'};}
       const input=[{type:'text',text:checkout?.prompt??job.prompt}];
-      const result=await provider.run({sessionId:job.sessionId,operationId:job.operationId,input,mcp:prepared.mcp,goal:job.goal,checkout});safe=true;return {status:result.status,...(result.code?{code:result.code}:{})};
+      const result=await provider.run({sessionId:job.sessionId,operationId:job.operationId,input,mcp:prepared.mcp,goal:job.goal,checkout,accountAuth:prepared.accountAuth});safe=true;return {status:result.status,...(result.code?{code:result.code}:{})};
     }finally{await prepared.release?.({safe});}
   }
 }

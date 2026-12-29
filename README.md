@@ -45,11 +45,12 @@ Runtime images refresh automatically. Run only trusted tasks. [Host setup and mi
 
 ### Parallel agents
 
-Set **Capacity** in Agent OS under your local provider. Claude Code uses isolated task sessions. Codex and Antigravity run one task per managed login profile to protect rotating credentials. For additional parallel slots, stop the host after active work finishes and sign in independently:
+Set **Capacity** in Agent OS under your local provider. Codex and Claude Code can run isolated task sessions concurrently with one login profile. The Codex host retains the native managed login and serializes refresh; workers receive only access tokens via the Codex App Server experimental external-token protocol. No refresh token is copied into a task session. An interrupted or unconfirmed native refresh still requires a fresh local login. The external-token protocol must be supported by the session's Codex image; unsupported runtimes fail closed.
+
+Antigravity still runs one task per managed login profile. For additional Antigravity slots, stop the host after active work finishes and sign in independently:
 
 ```sh
 agent-os stop
-agent-os login codex --profile second
 agent-os login antigravity --profile second
 agent-os start
 ```

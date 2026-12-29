@@ -40,10 +40,10 @@ try{
     let adapter;
     if(runtime==='codex'){
       const account=new CodexAccount({root:state,providerId,image:c.image});
-      if(await account.available()){const fingerprint=await account.credentialFingerprint();if(codexFingerprints.has(fingerprint))throw Error("Codex profiles must have independently issued credentials; sign in each profile separately");codexFingerprints.add(fingerprint);}
-      adapter=new CodexAdapter({...common,available:()=>account.available(),prepare:async job=>{
+      if(await account.availableParallel()){const fingerprint=await account.credentialFingerprint();if(codexFingerprints.has(fingerprint))throw Error("Codex profiles must have independently issued credentials; sign in each profile separately");codexFingerprints.add(fingerprint);}
+      adapter=new CodexAdapter({...common,parallelSafe:true,available:()=>account.availableParallel(),prepare:async job=>{
         if(job.mcp?.url!==mcpUrl||!/^rp1_[A-Za-z0-9_-]{118}$/.test(job.mcp?.token??''))return {authorized:false};
-        try{return {authorized:true,mcp:job.mcp,release:await account.stage(job.sessionId)};}catch{return {authorized:false};}
+        try{return {authorized:true,mcp:job.mcp,...await account.borrow()};}catch{return {authorized:false};}
       }});
     }else if(runtime==='claude'){
       const subscriptionToken=(await readFile(join(config,'claude-subscription-token'),'utf8')).trim();

@@ -66,3 +66,23 @@ test('separate Codex and Antigravity profiles overlap, and resume stays bound to
     resolves.get(second.sessionId)({status:'completed'});await execution;
   }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('a broker-enabled Codex profile can use multiple slots without allowing the same session twice',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'host-broker-'));try{
+  const {randomUUID}=await import('node:crypto'),active=new Map();
+  const host=new HostAdapter({root,adapters:[{runtime:'codex',models:['explicit-model'],adapter:{parallelSafe:true,execute:job=>new Promise(resolve=>active.set(job.sessionId,resolve))}}]});
+  const make=()=>({environmentId:'host',sessionId:randomUUID(),kind:'start',allowedModels:['codex:explicit-model']});
+  const jobs=Array.from({length:5},make),runs=[];
+  for(const job of jobs){
+   assert.equal(await host.canAcceptOffer(job),true);
+   runs.push(host.execute(job,{}));
+   for(let i=0;i<200&&!active.has(job.sessionId);i++)await new Promise(r=>setTimeout(r,5));
+   assert.ok(active.has(job.sessionId));
+  }
+  assert.equal(active.size,5);
+  assert.equal(await host.canAcceptOffer(jobs[0]),false);
+  assert.equal((await host.execute(jobs[0],{})).code,'SESSION_BUSY');
+  for(const resolve of active.values())resolve({status:'completed'});
+  assert.equal((await Promise.all(runs)).every(x=>x.status==='completed'),true);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
