@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/archeonis/agent-os-cli/compare/v0.7.1...v0.8.0) (2026-12-29)
+
+
+### Features
+
+* automate full CLI upgrades and guarded releases ([43f4493](https://github.com/archeonis/agent-os-cli/commit/43f4493d27be0e0401eb2d7c5de6a05123f9f51e))
+
 ## [0.7.1](https://github.com/archeonis/agent-os-cli/compare/v0.7.0...v0.7.1) (2026-12-29)
 
 
