@@ -23,10 +23,12 @@ jobs:
       contents: write
       issues: write
       pull-requests: write
+      actions: read
     outputs:
       tag: ${{ steps.select.outputs.tag }}
       sha: ${{ steps.select.outputs.sha }}
       pr_sha: ${{ steps.select.outputs.pr_sha }}
+      ci_run: ${{ steps.existing.outputs.ci_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,6 +85,56 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
+      - name: Find exact successful main CI artifacts
+        id: existing
+        if: steps.select.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: ${{ steps.select.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # The same main push already builds and tests all platforms. Reuse
+          # those immutable artifacts only when the exact tagged commit passed.
+          # Never trust a PR, a fork, a different workflow, or a stale revision.
+          for attempt in $(seq 1 60); do
+            runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/bundle.yml/runs" -f branch=main -f event=push -f head_sha="$RELEASE_SHA" -f per_page=50)
+            eligible=$(jq -c --arg sha "$RELEASE_SHA" --argjson repo "$GITHUB_REPOSITORY_ID" '
+              [.workflow_runs[] | select(.head_sha==$sha and .head_branch=="main" and .event=="push" and .repository.id==$repo and .head_repository.id==$repo)]
+            ' <<< "$runs")
+            for run in $(jq -r '.[] | select(.status=="completed" and .conclusion=="success") | .id' <<< "$eligible"); do
+              [[ "$run" =~ ^[0-9]+$ ]]
+              artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100")
+              if jq -e --arg sha "$RELEASE_SHA" --argjson repo "$GITHUB_REPOSITORY_ID" --argjson run "$run" '
+                .total_count==4 and
+                ([.artifacts[].name] | sort)==["agent-os-darwin-amd64","agent-os-darwin-arm64","agent-os-linux-amd64","agent-os-linux-arm64"] and
+                all(.artifacts[]; .expired==false and .size_in_bytes>0 and
+                  (.digest | type=="string" and test("^sha256:[0-9a-f]{64}$")) and
+                  .workflow_run.id==$run and .workflow_run.repository_id==$repo and
+                  .workflow_run.head_repository_id==$repo and .workflow_run.head_sha==$sha and
+                  .workflow_run.head_branch=="main")
+              ' <<< "$artifacts" >/dev/null; then
+                echo "ci_run=$run" >> "$GITHUB_OUTPUT"
+                echo "Reusing all four verified CI bundles from run $run ($RELEASE_SHA)"
+                exit 0
+              fi
+            done
+            # Give the matching main CI time to finish rather than scheduling
+            # a duplicate macOS runner. A historical tag without intact CI
+            # artifacts can still use the independently verified build matrix.
+            if jq -e 'any(.[]; .status!="completed")' <<< "$eligible" >/dev/null ||
+               { [[ "$RELEASE_SHA" == "$GITHUB_SHA" && "$attempt" -le 3 ]] && jq -e 'length==0' <<< "$eligible" >/dev/null; }; then
+              if [[ "$attempt" -eq 60 ]]; then
+                echo "::error::Exact main CI is still pending; retry publishing after it completes."
+                exit 1
+              fi
+              sleep 15
+              continue
+            fi
+            echo "No reusable completed CI bundles; use the verified native build matrix."
+            exit 0
+          done
+
   check_release_pr:
     needs: plan
     if: needs.plan.outputs.pr_sha != ''
@@ -94,7 +146,7 @@ jobs:
 
   build:
     needs: plan
-    if: needs.plan.outputs.tag != ''
+    if: needs.plan.outputs.tag != '' && needs.plan.outputs.ci_run == ''
     uses: ./.github/workflows/bundle.yml
     permissions:
       contents: read
@@ -103,16 +155,29 @@ jobs:
 
   publish:
     needs: [plan, build]
-    if: needs.plan.outputs.tag != ''
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tag != '' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.ci_run != '')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - name: Download verified bundles from the exact main CI run
+        if: needs.plan.outputs.ci_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.plan.outputs.ci_run }}
+          pattern: agent-os-*
+          merge-multiple: true
+          path: dist
+      - name: Download bundles from the verified native build matrix
+        if: needs.plan.outputs.ci_run == ''
+        uses: actions/download-artifact@v4
         with:
           pattern: agent-os-*
           merge-multiple: true
