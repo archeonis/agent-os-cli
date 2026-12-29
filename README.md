@@ -10,6 +10,8 @@ Linux and macOS · AMD64 and ARM64 · Docker or Podman
 curl -fsSL https://raw.githubusercontent.com/archeonis/agent-os-cli/main/scripts/install.sh | sh
 ```
 
+Run the same command to update the CLI and registered daemon. Existing registration and session data are preserved. For the first update from v0.6.0 or earlier, finish active work and stop the daemon first, then start it after installation. Later upgrades drain running work before restarting; retry if the host cannot drain safely.
+
 [Download binaries](https://github.com/archeonis/agent-os-cli/releases) · [Prerequisites](docs/operations.md#container-engine-prerequisites)
 
 ## Connect
@@ -29,6 +31,7 @@ Follow the official subscription login prompts. Repeat `--model` for several IDs
 
 | Command | Purpose |
 | --- | --- |
+| `agent-os disconnect` | After revoking and stopping, archive registration and sessions locally |
 | `agent-os models` | List locally enabled model IDs |
 | `agent-os start / stop / restart / status / logs` | Manage one host daemon |
 | `agent-os enable / disable <runtime>` | Configure runtimes while stopped |

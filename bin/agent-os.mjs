@@ -12,6 +12,7 @@ const publicMcp='https://agent-os.archeonis.dev/mcp';
 export const help=()=>`Agent OS CLI ${VERSION}
 
   agent-os connect [PROVIDER_ID] [--engine auto|docker|podman]
+  agent-os disconnect
   agent-os enable codex|claude|antigravity --model MODEL_ID [--model MODEL_ID ...]
   agent-os disable codex|claude|antigravity
   agent-os models
@@ -19,6 +20,7 @@ export const help=()=>`Agent OS CLI ${VERSION}
   agent-os login codex|antigravity --profile NAME
   agent-os update codex|claude|antigravity
   agent-os start|stop|restart|status|logs
+  agent-os refresh-daemon
   agent-os doctor [--engine auto|docker|podman]
   agent-os mcp [HTTPS_MCP_URL]
   agent-os --version

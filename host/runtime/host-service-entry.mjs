@@ -10,6 +10,7 @@ import {CodexAccount} from '../../codex/runtime/codex-account.mjs';
 import {CodexAdapter} from '../../codex/runtime/codex-adapter.mjs';
 import {ClaudeAdapter} from '../../claude/runtime/claude-adapter.mjs';
 import {AntigravityAdapter} from '../../antigravity/runtime/antigravity-adapter.mjs';
+import {watchMaintenance} from './host-maintenance.mjs';
 import {HostAdapter,readJson,runtimes,validateModel,profileRoot,validateProfile} from './host-models.mjs';
 const config=join(homedir(),'.config','agent-os-host-provider');
 const root=join(homedir(),'.local','share','agent-os-host');
@@ -55,5 +56,7 @@ try{
   const adapter=new HostAdapter({root,adapters});
   const service=new ParallelProviderService({url,providerId,token,environmentId:'host',adapter,journalPath:join(root,'provider-journal.json'),onError:code=>console.error(code)});
   process.on('SIGTERM',()=>service.stop());process.on('SIGINT',()=>service.stop());
+  const maintenance=await watchMaintenance(root,service);
+  cleanups.push(maintenance);
   await service.run();
 }finally{for(const cleanup of cleanups)cleanup();await unlock();}

@@ -37,3 +37,19 @@ test('parallel transport enforces server cap, reconnects with all pending operat
     service.stop();await c2;
   }finally{service.stop();await rm(root,{recursive:true,force:true});}
 });
+test('maintenance drains in-flight claim and blocks later offers including an asynchronous offer check',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'parallel-drain-'));let releaseCheck;
+  const service=new ParallelProviderService({url:'wss://example.test',providerId:randomUUID(),token:randomBytes(32).toString('base64url'),environmentId:'host',journalPath:join(root,'journal.json'),adapter:{canAcceptOffer:()=>new Promise(r=>{releaseCheck=r;}),models:async()=>[]}});
+  const sent=[];service.send=m=>sent.push(m);service.authenticated=true;
+  try{
+    await service.init();
+    const offer={type:'offer',operationId:randomUUID(),sessionId:randomUUID()};
+    const checking=service.message(JSON.stringify(offer));service.setDraining(true);releaseCheck(true);await checking;
+    assert.equal(sent.some(m=>m.type==='claim'),false);assert.equal(service.drained,true);
+    service.setDraining(false);
+    const second=service.message(JSON.stringify(offer));releaseCheck(true);await second;
+    service.setDraining(true);assert.equal(service.drained,false);
+    await service.message(JSON.stringify({type:'claim_rejected',operationId:offer.operationId}));
+    assert.equal(service.drained,true);
+  }finally{await rm(root,{recursive:true,force:true});}
+});

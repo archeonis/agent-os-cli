@@ -55,6 +55,7 @@ export function manageService(action,runtime,id,{platform=process.platform,home=
     if(!linux&&!existsSync(join(source,'shared','runtime','agent-os-flock')))throw Error('Install the macOS binary release, or run npm run build:lock');
     return 0;
   }
+  if(action==='is-active')return active();
   if(action==='state'){console.log(active()?'active':'inactive');return 0;}
   if(action==='install'){
     if(active())throw Error('Finish active tasks and stop the provider before replacing service files');

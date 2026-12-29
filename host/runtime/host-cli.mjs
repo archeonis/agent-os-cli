@@ -3,6 +3,9 @@ import {mkdir,readFile,writeFile,chmod,lstat} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
 import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
+import {existsSync} from 'node:fs';
+import {acquireHostLock} from '../../shared/runtime/host-lock.mjs';
+import {disconnectHost,refreshDaemon} from './host-maintenance.mjs';
 import {createInterface} from 'node:readline/promises';
 import {manageService,serviceSpec} from '../../shared/runtime/service-manager.mjs';
 import {detectEngine,engineEnv} from '../../shared/runtime/container-engine.mjs';
@@ -55,7 +58,7 @@ async function signIn(runtime,settings,image,force=false,profile="default"){
   }else run(process.execPath,[join(source,'antigravity/runtime/login.mjs'),root,settings.engine,image]);
 }
 export const defaultProviderUrl='wss://provider.agent-os.archeonis.dev/provider';
-export const hostCommands=new Set(['connect','enable','disable','models','login','update','start','stop','restart','status','logs']);
+export const hostCommands=new Set(['connect','disconnect','refresh-daemon','enable','disable','models','login','update','start','stop','restart','status','logs']);
 export function parseConnectArgs(args){
   let engine='auto',seenEngine=false;
   const fields=[];
@@ -72,7 +75,7 @@ export function parseConnectArgs(args){
 export function validateHostArgs(argv){
   const [cmd,...args]=argv;
   if(cmd==='connect'){parseConnectArgs(args);return;}
-  if(['start','stop','restart','status','logs','models'].includes(cmd)){
+  if(['start','stop','restart','status','logs','models','disconnect','refresh-daemon'].includes(cmd)){
     if(args.length)throw Error('Usage: agent-os '+cmd+' (one host, no runtime or provider ID)');
     return;
   }
@@ -88,13 +91,29 @@ export async function hostMain(argv){
   validateHostArgs(argv);
   const [cmd,...args]=argv;
   if(process.getuid()===0)throw Error('Run as your regular host user');
+  await mkdir(dirname(state()),{recursive:true,mode:0o700});
+  const unlock=await acquireHostLock(join(dirname(state()),'agent-os-host-maintenance.guard'),'Another host configuration command is running');
+  try{return await runHostCommand(cmd,args);}finally{await unlock();}
+}
+async function runHostCommand(cmd,args){
+  if(cmd==='disconnect'||cmd==='refresh-daemon'){
+    const settings=await readJson(settingsFile());
+    const service=action=>manageService(action,'host');
+    if(cmd==='disconnect'){
+      const backup=await disconnectHost({config:config(),root:state(),settings,service});
+      console.log(backup?'Disconnected locally. Private credentials and sessions archived at '+backup+'. Revoke the old provider in Agent OS if not already revoked.':'No local host registration.');return 0;
+    }
+    const supportsDrain=existsSync(join(serviceSpec('host').lib,'host/runtime/host-maintenance.mjs'));
+    if(await refreshDaemon({root:state(),settings,service,supportsDrain}))console.log('Host daemon updated; registration and sessions preserved.');
+    return 0;
+  }
   if(cmd==='connect'){
     await requireStopped();await privateDir(config());await privateDir(state());
     let {providerId,url,engine:requested}=parseConnectArgs(args);
     if(!providerId&&process.stdin.isTTY){const rl=createInterface({input:process.stdin,output:process.stderr});try{providerId=(await rl.question('Provider ID from Agent OS: ')).trim();}finally{rl.close();}}
     parseConnectArgs([providerId,url]);
     const existing=await readJson(settingsFile());
-    if(existing&&existing.providerId!==providerId)throw Error('A different host is already registered; preserve existing sessions and revoke explicitly before replacing');
+    if(existing&&existing.providerId!==providerId)throw Error('A different host is already registered; revoke it in Agent OS, stop the daemon and run agent-os disconnect before replacing');
     const engine=detectEngine(requested==='auto'&&existing?existing.engine:requested).name;
     if(existing&&existing.engine!==engine)throw Error('Existing host uses a different engine');
     manageService('check','host');

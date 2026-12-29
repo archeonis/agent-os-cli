@@ -31,6 +31,14 @@ trap 'rm -rf "$work" "$stage"' EXIT HUP INT TERM
 tar -xzf "$work/$name" -C "$stage" --strip-components=1
 "$stage/bin/agent-os" --version
 if [ ! -d "$target" ]; then mv "$stage" "$target"; fi
+# Refresh the registered service before switching the public CLI symlink.
+# During rollout main may be newer than the latest published release.
+if [ -f "$target/host/runtime/host-maintenance.mjs" ]; then
+  "$target/bin/agent-os" refresh-daemon
+elif [ -f "$HOME/.config/agent-os-host-provider/settings.json" ]; then
+  echo "The latest release does not support automatic daemon updates yet." >&2
+  exit 1
+fi
 # A symlink to a regular executable can be replaced atomically by mv.
 link="$HOME/.local/bin/.agent-os-$$"
 ln -s "$target/bin/agent-os" "$link"

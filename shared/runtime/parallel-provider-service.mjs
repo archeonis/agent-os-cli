@@ -12,12 +12,14 @@ export class ParallelProviderService extends ProviderService {
     super(options);
     if(this.environmentId!=='host')throw Error('Host required');
     this.operations=new OperationJournal(options.journalPath+'.d');
-    this.maxConcurrency=1;this.executions=new Set();this.eventSent=new Map();
+    this.draining=false;this.maxConcurrency=1;this.executions=new Set();this.eventSent=new Map();
   }
-  async init(){await this.operations.init();await this.operations.importLegacy(this.journalPath);}
+  async init(){await this.operations.init();await this.operations.importLegacy(this.journalPath);this.initialized=true;}
   ready(){
-    if(this.authenticated&&!this.stopping&&!this.pendingOffer)this.send({type:'ready'});
+    if(this.authenticated&&!this.stopping&&!this.draining&&!this.pendingOffer)this.send({type:'ready'});
   }
+  setDraining(value){this.draining=value;if(!value)this.ready();}
+  get drained(){return this.initialized&&this.draining&&!this.pendingOffer&&!this.executions.size&&!this.operations.pendingIds.length;}
   receipts(){if(this.authenticated)for(const r of this.operations.records.values()){
     const event=r.events?.[0];
     if(event){const last=this.eventSent.get(r.operationId);if(last?.id!==event.eventId||Date.now()-last.at>=this.heartbeatMs){this.eventSent.set(r.operationId,{id:event.eventId,at:Date.now()});this.send({type:'event',operationId:r.operationId,event});}}
@@ -38,11 +40,12 @@ export class ParallelProviderService extends ProviderService {
     if(m.type==='event_ack'){if(await this.operations.acknowledgeEvent(m.operationId,m.eventId)){this.eventSent.delete(m.operationId);this.receipts();}return;}
     if(m.type==='receipt_ack'){if(await this.operations.acknowledge(m.operationId))this.ready();return;}
     if(m.type==='offer'){
-      if(!uuid(m.operationId)||!uuid(m.sessionId)||this.pendingOffer||this.stopping||this.operations.pendingIds.length>=this.maxConcurrency)return;
+      if(!uuid(m.operationId)||!uuid(m.sessionId)||this.pendingOffer||this.stopping||this.draining||this.operations.pendingIds.length>=this.maxConcurrency)return;
       if(this.operations.pendingIds.includes(m.operationId)||[...this.operations.records.values()].some(r=>r.sessionId===m.sessionId))return;
       // Do not reject a valid FIFO job just because a particular runtime is
       // temporarily busy. With policy metadata, it remains queued on server.
       if(this.adapter.canAcceptOffer&&!await this.adapter.canAcceptOffer(m))return;
+      if(this.draining||this.stopping)return;
       this.pendingOffer={operationId:m.operationId,sessionId:m.sessionId};
       this.send({type:'claim',operationId:m.operationId});return;
     }

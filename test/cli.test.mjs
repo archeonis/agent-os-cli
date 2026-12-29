@@ -17,10 +17,10 @@ test('MCP config native public PKCE OAuth, no tokens or provider credentials',()
 });
 test('all supported runtime commands route to one host; legacy commands fail before side effects',async()=>{
  const calls=[];const runHost=async args=>{calls.push(args);return 0;};
- const valid=[['connect',id],['connect',id,url],['enable','codex','--model','gpt-5.4'],['enable','claude','--model','claude-sonnet-4-6'],['enable','antigravity','--model','gemini-3-pro'],['disable','codex'],['models'],['login','claude'],['update','antigravity'],...['start','stop','restart','status','logs'].map(x=>[x])];
+ const valid=[['connect',id],['connect',id,url],['disconnect'],['refresh-daemon'],['enable','codex','--model','gpt-5.4'],['enable','claude','--model','claude-sonnet-4-6'],['enable','antigravity','--model','gemini-3-pro'],['disable','codex'],['models'],['login','claude'],['update','antigravity'],...['start','stop','restart','status','logs'].map(x=>[x])];
  for(const args of valid)assert.equal(await main(args,{runHost}),0);
  assert.deepEqual(calls,valid);
- const invalid=[['list'],['connect','codex',id,url],['connect','claude',id,url],['connect','antigravity',id,url],['start','codex'],['stop','claude',id],['update','claude',id],['login','antigravity',id],['models','codex'],['update'],['enable','codex','--model','auto'],['enable','codex','--native']];
+ const invalid=[['disconnect',id],['refresh-daemon',id],['list'],['connect','codex',id,url],['connect','claude',id,url],['connect','antigravity',id,url],['start','codex'],['stop','claude',id],['update','claude',id],['login','antigravity',id],['models','codex'],['update'],['enable','codex','--model','auto'],['enable','codex','--native']];
  for(const args of invalid)await assert.rejects(main(args,{runHost}));
  assert.deepEqual(calls,valid);
  assert.doesNotMatch(help(),/Legacy|agent-os list|connect codex/);
