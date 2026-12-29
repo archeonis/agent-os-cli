@@ -52,6 +52,15 @@ jobs:
           set -euo pipefail
           tag="$RETRY_TAG"
           if [[ -z "$tag" && "$RELEASE_CREATED" == true ]]; then tag="$RELEASE_TAG"; fi
+          # A new CI-only push may repair a failed build of the current draft.
+          # Resume only the exact main package version, never an older draft.
+          if [[ -z "$tag" && "${{ github.event_name }}" == push ]]; then
+            current="v$(jq -er .version package.json)"
+            if [[ "$current" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+              gh release view "$current" --json isDraft,tagName | jq -e --arg tag "$current" '.isDraft and .tagName==$tag' >/dev/null; then
+              tag="$current"
+            fi
+          fi
           if [[ -z "$tag" ]]; then
             # A PR created using GITHUB_TOKEN does not fire a new CI event.
             # Verify its exact head in this same workflow with read-only CI.
