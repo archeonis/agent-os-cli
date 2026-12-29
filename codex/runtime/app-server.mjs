@@ -1,14 +1,15 @@
 import {spawn} from 'node:child_process';
 import {EventEmitter, once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
+import {approvalMethods,approvalDescriptor,approvalResponse,toolApproval} from './runtime-approval.mjs';
 
 // A protocol client, not a public HTTP server. The child receives only explicitly
 // selected environment variables. Never inherit the supervisor's AWS credentials.
 export class AppServer extends EventEmitter {
   #child; #pending = new Map(); #next = 1; #closed = false;
-  #buffer = Buffer.alloc(0); #maxLine; #timeout;
-  constructor({executable = 'codex', cwd, codexHome, home, env = {}, config = [], launcher, timeoutMs = 30_000, maxLineBytes = 16 * 1024 * 1024}) {
-    super(); this.#maxLine = maxLineBytes; this.#timeout = timeoutMs;
+  #buffer = Buffer.alloc(0); #maxLine; #timeout; #agentOsMcp; #activeThread; #activeTurn; #reviewApproval; #serverApprovals=new Map(); #fileChanges=new Map();
+  constructor({executable = 'codex', cwd, codexHome, home, env = {}, config = [], launcher, agentOsMcp = false, reviewApproval, timeoutMs = 30_000, maxLineBytes = 16 * 1024 * 1024}) {
+    super(); this.#maxLine = maxLineBytes; this.#timeout = timeoutMs; this.#agentOsMcp = agentOsMcp === true; this.#reviewApproval=reviewApproval;
     if (!launcher && (!cwd || !codexHome || !home)) throw new Error('explicit runtime paths required');
     const inherited = Object.fromEntries(['PATH','LANG','LC_ALL','SSL_CERT_FILE','SSL_CERT_DIR','NODE_EXTRA_CA_CERTS'].filter(k => process.env[k]).map(k => [k,process.env[k]]));
     const args=['app-server','--listen','stdio://',...config.flatMap(v=>['-c',v])];
@@ -25,7 +26,7 @@ export class AppServer extends EventEmitter {
   }
   #fail(message) {
     if (this.#closed) return;
-    this.#closed = true;
+    this.#closed = true; this.#cancelApprovals();
     for (const {reject,timer} of this.#pending.values()) { clearTimeout(timer); reject(new Error(message)); }
     this.#pending.clear(); this.emit('closed',new Error(message));
   }
@@ -43,11 +44,20 @@ export class AppServer extends EventEmitter {
   #receive(message) {
     if (typeof message?.method==='string') {
       if (message.id!==undefined) {
-        // Until an explicit, fenced approval adapter exists, fail closed. No
-        // generic success response, and never replay approval IDs after restart.
-        this.#send({id:message.id,error:{code:-32601,message:'Server request not supported by this runtime'}});
-        this.emit('serverRequest',{method:message.method});
-      } else this.emit('notification',message);
+        this.#handleServerRequest(message);
+      } else {
+        const p=message.params;
+        if(p?.threadId===this.#activeThread&&(!this.#activeTurn||!p.turnId||p.turnId===this.#activeTurn)){
+          if(message.method==='item/started'&&p.item?.type==='fileChange'&&typeof p.item.id==='string'&&this.#fileChanges.size<64)
+            this.#fileChanges.set(p.item.id,p.item.changes);
+          if(message.method==='serverRequest/resolved'){
+            const approval=this.#serverApprovals.get(p.requestId);
+            if(approval){approval.abort();this.#serverApprovals.delete(p.requestId);}
+          }
+          if(message.method==='turn/completed')this.#cancelApprovals();
+        }
+        this.emit('notification',message);
+      }
       return;
     }
     const pending=this.#pending.get(message?.id);
@@ -55,6 +65,39 @@ export class AppServer extends EventEmitter {
     this.#pending.delete(message.id); clearTimeout(pending.timer);
     if (message.error!==undefined || !Object.hasOwn(message,'result')) pending.reject(new Error(`RPC failed: ${pending.method}`));
     else pending.resolve(message.result);
+  }
+  #cancelApprovals(){
+    for(const controller of this.#serverApprovals.values())controller.abort();
+    this.#serverApprovals.clear(); this.#fileChanges.clear();
+  }
+  #handleServerRequest(message){
+    const {id,method,params:p}=message;
+    if(!approvalMethods.has(method)){
+      this.#send({id,error:{code:-32601,message:'Server request not supported by this runtime'}});
+      this.emit('serverRequest',{method});return;
+    }
+    const matches=!!this.#activeThread&&p?.threadId===this.#activeThread&&(!this.#activeTurn||!p.turnId||this.#activeTurn===p.turnId);
+    // Agent OS is the trusted, operation-scoped server. This grants no
+    // permanent approval or additional sandbox permission.
+    if(matches&&this.#agentOsMcp&&method==='mcpServer/elicitation/request'&&p.serverName==='agent-os'&&toolApproval(p)&&
+       !p._meta.codex_strict_auto_review&&!p._meta.codex_sensitive_action){
+      this.#send({id,result:approvalResponse(method,true,p)});
+      this.emit('serverRequest',{method,disposition:'accepted'});return;
+    }
+    const descriptor=matches?approvalDescriptor(method,p,p?.changes??this.#fileChanges.get(p?.itemId)):null;
+    if(!descriptor||!this.#reviewApproval||this.#serverApprovals.size>=16){
+      this.#send({id,result:approvalResponse(method,false,p)});
+      this.emit('serverRequest',{method,disposition:'declined'});return;
+    }
+    // A duplicated or cancelled server request never gets a second decision.
+    if(this.#serverApprovals.has(id))return;
+    const controller=new AbortController();this.#serverApprovals.set(id,controller);
+    Promise.resolve().then(()=>this.#reviewApproval(descriptor,controller.signal)).catch(()=>false).then(approved=>{
+      if(this.#closed||controller.signal.aborted||this.#serverApprovals.get(id)!==controller)return;
+      this.#serverApprovals.delete(id);
+      this.#send({id,result:approvalResponse(method,approved===true,p)});
+      this.emit('serverRequest',{method,disposition:approved===true?'accepted':'declined'});
+    }).catch(()=>this.#fail('Runtime approval response failed'));
   }
   request(method, params={}, {timeoutMs=this.#timeout}={}) {
     if (this.#closed) return Promise.reject(new Error('app-server closed'));
@@ -79,6 +122,8 @@ export class AppServer extends EventEmitter {
   }
   /** Wait for a matching completion, including events that race the start RPC. */
   async turn({threadId, input, timeoutMs=30*60_000,goal}) {
+    if(this.#activeThread)throw Error('Concurrent App Server turns are not supported');
+    this.#activeThread=threadId;
     const completions=new Map(); let turnId; let finish, fail; let timer;
     const waiting=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
     // Avoid unhandled rejection while awaiting the initial RPC response.
@@ -99,16 +144,17 @@ export class AppServer extends EventEmitter {
         try{const current=await this.request('thread/goal/get',{threadId});paused=current?.goal?.status==='paused';}catch{/* older runtime: ordinary session resume */}
       }
       const response=await this.request('turn/start',{threadId,input},{timeoutMs:Math.min(timeoutMs,this.#timeout)});
-      turnId=response?.turn?.id;
+      turnId=response?.turn?.id;this.#activeTurn=turnId;
       if(typeof turnId!=='string'||!turnId)throw new Error('turn identity missing');
       if(paused&&!completions.has(turnId))await this.request('thread/goal/set',{threadId,status:'active'});
       if(completions.has(turnId))finish(completions.get(turnId));
       const status=await waiting;
       if(!['completed','failed','interrupted'].includes(status))throw new Error('unknown terminal turn state');
       return {turnId,status};
-    } finally {clearTimeout(timer);this.off('notification',onNotification);this.off('closed',onClose);}
+    } finally {this.#cancelApprovals();this.#activeThread=undefined;this.#activeTurn=undefined;clearTimeout(timer);this.off('notification',onNotification);this.off('closed',onClose);}
   }
   async close() {
+    this.#cancelApprovals();
     const p=this.#child;
     if(p.exitCode!==null||p.signalCode!==null)return;
     const exited=once(p,'exit').catch(()=>{});
