@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 
 // Linux flock locks the open file description, not its pathname. The helper
@@ -13,10 +14,13 @@ export async function acquireHostLock(path, busyMessage, waitSeconds=0) {
     if(!st.isFile()||st.uid!==process.getuid()||(st.mode&0o077)!==0||st.nlink!==1)
       throw Error('Unsafe local lock file');
     const code=await new Promise((resolve,reject)=>{
-      const child=spawn('flock',[...(waitSeconds>0?['--timeout',String(waitSeconds)]:['--nonblock']),'--exclusive','--conflict-exit-code','75','3'],{
+      const mac=process.platform==='darwin';
+      const helper=mac?fileURLToPath(new URL('./agent-os-flock',import.meta.url)):'flock';
+      const args=mac?[String(waitSeconds)]:[...(waitSeconds>0?['--timeout',String(waitSeconds)]:['--nonblock']),'--exclusive','--conflict-exit-code','75','3'];
+      const child=spawn(helper,args,{
         stdio:['ignore','ignore','ignore',file.fd],shell:false,
       });
-      child.once('error',()=>reject(Error('Install util-linux (flock) to use the local provider')));
+      child.once('error',()=>reject(Error(mac?'Install the Agent OS macOS release (includes its native lock helper)':'Install util-linux (flock) to use the local provider')));
       child.once('close',resolve);
     });
     if(code===75)throw Error(busyMessage);

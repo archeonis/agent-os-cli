@@ -1,3 +1,4 @@
+import {syncDirectory} from '../../shared/runtime/durable-directory.mjs';
 import { constants } from 'node:fs';
 import { mkdir,lstat,open,rename,rm,rmdir } from 'node:fs/promises';
 import { join,resolve,dirname } from 'node:path';
@@ -28,7 +29,7 @@ async function atomicSave(path,data){
   const tmp=join(dirname(path),'.auth-'+randomUUID());
   try{
     const f=await open(tmp,'wx',0o600);try{await f.writeFile(data);await f.sync();}finally{await f.close();}
-    await rename(tmp,path);const d=await open(dirname(path),'r');try{await d.sync();}finally{await d.close();}
+    await rename(tmp,path);await syncDirectory(dirname(path));
   }finally{await rm(tmp,{force:true});}
 }
 // One consenting host user, one managed Codex subscription login and at most
@@ -55,7 +56,7 @@ export class CodexAccount {
       return true;
     }catch(e){if(e.code==='ENOENT')return false;throw e;}
   }
-  async #syncRoot(){const d=await open(this.root,'r');try{await d.sync();}finally{await d.close();}}
+  async #syncRoot(){await syncDirectory(this.root);}
   async #mark(){await mkdir(this.lock,{mode:0o700});await this.#syncRoot();}
   async #clear(){await rmdir(this.lock);await this.#syncRoot();}
   async available(){

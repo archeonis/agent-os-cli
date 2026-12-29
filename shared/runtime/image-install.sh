@@ -12,7 +12,7 @@ if ! "$engine" image inspect "$image" >/dev/null 2>&1; then
     [[ $image =~ ^(sha256:)?[a-f0-9]{64}$ ]] || exit 1
   else
   if [[ -f "$archive" ]]; then
-    (cd "$(dirname "$archive")" && sha256sum -c "$(basename "$archive").sha256")
+    (cd "$(dirname "$archive")" && if command -v sha256sum >/dev/null; then sha256sum -c "$(basename "$archive").sha256"; else shasum -a 256 -c "$(basename "$archive").sha256"; fi)
     "$engine" load -i "$archive"
   else
     echo "No bundled image for this architecture; building from the included recipe."
@@ -22,3 +22,5 @@ if ! "$engine" image inspect "$image" >/dev/null 2>&1; then
 fi
 image=$("$engine" image inspect --format '{{.Id}}' "$image")
 [[ $image =~ ^(sha256:)?[a-f0-9]{64}$ ]] || exit 1
+
+node "$src/../shared/runtime/mount-check.mjs" "$runtime" "$engine" "$image"

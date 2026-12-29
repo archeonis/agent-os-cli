@@ -24,7 +24,7 @@ test('MCP config native public PKCE OAuth, no tokens or provider credentials',()
 test('CLI starts appropriate systemd unit and passes only public connect arguments',async()=>{
  const calls=[];const run=async(...args)=>{calls.push(args);return 0;};
  await main(['start','claude',id],{run});
- assert.deepEqual(calls.shift(),['systemctl',['--user','start',`agent-os-claude-provider@${id}.service`]]);
+ const [program,args]=calls.shift();assert.equal(program,process.execPath);assert.ok(args[0].endsWith('service-manager.mjs'));assert.deepEqual(args.slice(1),['start','claude',id]);
  await main(['connect','codex',id,url,'--container'],{run});
  assert.equal(calls[0][0],'bash');assert.ok(calls[0][1][0].endsWith('codex/scripts/connect-local-provider.sh'));
  assert.deepEqual(calls[0][1].slice(1),[id,url,'default']);

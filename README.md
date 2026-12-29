@@ -1,13 +1,48 @@
 # Agent OS CLI
 
-One Linux host daemon per connected provider, with Codex or Claude Code running exclusively in task containers. The remote Agent OS service owns plans, assignments, events and MCP authorization. The local MCP proxy can also be started independently.
+One Linux or macOS host daemon per connected provider, with Codex or Claude Code running exclusively in task containers. The remote Agent OS service owns plans, assignments, events and MCP authorization. The local MCP proxy can also be started independently.
 
 ## Install
 
-Node.js 22+, systemd user services, flock, Git and either rootless Podman or a local Docker Engine are required for agent execution. The MCP proxy only needs Node. Install directly from a checkout:
+### Quick install (Linux or macOS)
 
-    npm install --global --prefix "$HOME/.local" .
-    export PATH="$HOME/.local/bin:$PATH"
+Run this as your normal user. The installer picks your OS and CPU architecture, verifies the downloaded SHA-256 checksum, and installs the CLI under `~/.local` without sudo.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/archeonis/agent-os-cli/main/scripts/install.sh -o agent-os-install.sh
+sh agent-os-install.sh
+export PATH="$HOME/.local/bin:$PATH"
+agent-os doctor
+```
+
+If preferred, review the script before running it. The [GitHub Releases page](https://github.com/archeonis/agent-os-cli/releases) contains four self-contained archives with the Node executable, CLI and dependencies; no separate Node installation is necessary:
+
+| Host | Release asset |
+| --- | --- |
+| Linux AMD64 | `agent-os-linux-amd64.tar.gz` |
+| Linux ARM64 | `agent-os-linux-arm64.tar.gz` |
+| macOS Intel | `agent-os-darwin-amd64.tar.gz` |
+| macOS Apple Silicon | `agent-os-darwin-arm64.tar.gz` |
+
+For manual installation verify the corresponding `.sha256` file, unpack the archive and run `agent-os/bin/agent-os --help`. Keep the entire extracted directory. The macOS binary is distributed as a command-line archive, not a notarized app installer. The Linux release requires a compatible glibc-based distribution.
+
+### Container engine prerequisites
+
+The CLI never installs Docker or Podman on your behalf. If neither is running, `agent-os doctor` and `connect` print installation instructions.
+
+- Linux: [Docker Engine](https://docs.docker.com/engine/install/) or [rootless Podman](https://podman.io/docs/installation); systemd user services and util-linux `flock` are needed. Git is required for Codex setup.
+- macOS: [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) or [Podman](https://podman.io/docs/installation). Start Docker Desktop, or initialize a Podman VM once with `podman machine init` and start it with `podman machine start`. Select the local rootless machine. macOS setup checks private file ownership and shared-home bind mounts inside a test container before accepting credentials. Docker Desktop may need home-directory file sharing enabled.
+- Both platforms: `agent-os doctor` checks the local engine. The standalone MCP proxy does not require containers.
+
+Developers can install from a checkout with Node.js 22+:
+
+```sh
+npm ci
+# macOS source installs: requires Apple Command Line Tools (cc)
+npm run build:lock
+npm install --global --prefix "$HOME/.local" .
+export PATH="$HOME/.local/bin:$PATH"
+```
 
 Runtime images are distributed via GitHub Container Registry:
 
@@ -21,7 +56,7 @@ agent-os update codex
 agent-os update claude             # add provider UUID if multiple Claude registrations
 ```
 
-The command uses the registered container engine, updates the shared image cache without restarting the daemon, and reports failure with a nonzero exit code. Disable automatic periodic updates (manual updates remain available) with `AGENT_OS_IMAGE_UPDATES=0` in the provider's environment file. Source recipes and existing image bundles remain fallback options. The release workflow currently builds Linux x86_64 images; other architectures may need a local build.
+The command uses the registered container engine, updates the shared image cache without restarting the daemon, and reports failure with a nonzero exit code. Disable automatic periodic updates (manual updates remain available) with `AGENT_OS_IMAGE_UPDATES=0` in the provider's environment file. Source recipes and existing image bundles remain fallback options. The release workflow publishes AMD64 and ARM64 images under the same tags after both architectures are tested. The container selects its native architecture.
 
 ## Connect
 
@@ -31,7 +66,7 @@ Register a workstation in Agent OS Integrations; then run the generated command 
     agent-os connect claude --engine docker
     agent-os connect codex --engine podman
 
-Default engine selection prefers rootless Podman, then local Docker. Remote Docker contexts and Docker user namespace remapping are rejected. The selected engine and immutable image are recorded in the user service configuration. Task execution never falls back to native host execution. A legacy native registration must be stopped manually before registering a separate container provider. Do not change engine/image while tasks are active; saved session state may require migration.
+Default engine selection prefers rootless Podman, then local Docker. macOS Podman must use a local, running rootless Podman Machine. Remote Docker contexts and Docker user namespace remapping are rejected. The selected engine and immutable image are recorded in the user service configuration. Task execution never falls back to native host execution. A legacy native registration must be stopped manually before registering a separate container provider. Do not change engine/image while tasks are active; saved session state may require migration.
 
 Codex: sign in with the official device login in a dedicated local container. The local account lock serializes managed credential use and allows Codex to refresh its own token. The user's ordinary ~/.codex is not mounted. Claude Code: generate a subscription setup token using the official Claude CLI on your host, or supply your existing setup token when prompted. The token stays local and is supplied only to the official Claude Code binary in the task container. This is for the consenting user's own subscription and personal automation, not a subscription broker for other users. No API key fallback is configured. A container process may be able to access its own credential; never run untrusted tasks with a personal subscription.
 
@@ -41,6 +76,8 @@ Codex: sign in with the official device login in a dedicated local container. Th
     agent-os stop codex
     agent-os logs claude
     agent-os login codex
+
+The connected provider is installed as a systemd user unit on Linux and a launchd LaunchAgent on macOS, with automatic restart and start at user login. `start` enables the service and `stop` disables it until explicitly started again. On a headless Linux machine, configure user lingering with your administrator if it must remain active after logout. macOS LaunchAgents require a logged-in GUI user and a running container VM; they do not run before login. Docker Desktop and Podman Machine must be available after login. Neither the CLI nor the task containers need root privileges merely to run the service.
 
 Codex login retries the existing registration; stop active work first. Claude token renewal can be performed by reconnecting its stopped provider. A task has persistent, private workspace and session state. The daemon keeps the control-plane registration key on the host. A task-scoped MCP grant is issued separately. Docker access is privileged on rootful hosts; rootless Docker uses UID 0 inside its user namespace, not host root. Use rootless Podman where available. Do not give the container a host runtime socket.
 
@@ -53,7 +90,8 @@ The command runs a stdio proxy with human OAuth to the remote Agent OS MCP endpo
 ## Tests
 
     npm ci
+    npm run build:lock
     npm run check
     npm test
 
-Fixture tests exercise the local protocol, session recovery and engine arguments. Real engine and subscription tests require a consenting user's Linux workstation.
+Fixture tests exercise the local protocol, session recovery and engine arguments. CI exercises fixtures on Linux and macOS, AMD64 and ARM64. End-to-end Docker Desktop/Podman Machine, launchd login persistence, and real subscription authentication must also be verified on a consenting user's workstation.

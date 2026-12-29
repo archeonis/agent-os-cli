@@ -7,7 +7,7 @@ import {join,dirname,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createInterface} from 'node:readline/promises';
 
-const VERSION='0.3.1', CLAUDE_VERSION='2.1.352';
+const VERSION='0.4.0', CLAUDE_VERSION='2.1.352';
 import {refreshRuntimeImage} from '../shared/runtime/image-updater.mjs';
 import {detectEngine} from '../shared/runtime/container-engine.mjs';
 
@@ -25,6 +25,7 @@ export const help=()=>`Agent OS CLI ${VERSION}
   agent-os update claude [PROVIDER_ID]
   agent-os start|stop|restart|status|logs codex [PROVIDER_ID]
   agent-os start|stop|restart|status|logs claude [PROVIDER_ID]
+  agent-os doctor [--engine auto|docker|podman]
   agent-os list
   agent-os mcp [HTTPS_MCP_URL]
   agent-os --version
@@ -114,6 +115,12 @@ export async function main(argv,{run=invoke,write=console.log,info=console.error
   }
   if(!command||command==='--help'||command==='help'){write(help());return 0;}
   if(command==='--version'){write(VERSION);return 0;}
+  if(command==='doctor'){
+    const selected=runtime==='--engine'?raw[0]:runtime??engine;
+    const e=detect(selected);write('Container engine ready: '+e.name);
+    write('Host service manager: '+(process.platform==='darwin'?'launchd':'systemd user'));
+    return 0;
+  }
   if(command==='list'){
     if(existsSync(join(homedir(),'.config','agent-os-provider','provider.env')))write('codex (container)');
     for(const id of claudeRegistrations())write(`claude ${id} (container)`);
@@ -131,7 +138,7 @@ export async function main(argv,{run=invoke,write=console.log,info=console.error
   }
   if(command==='login'){
     if(rest.length)throw Error('Login accepts only a runtime');
-    if(runtime==='codex')return run('bash',[join(root,'codex','scripts','resume-local-provider.sh')]);
+    if(runtime==='codex')return run('bash',[join(root,'codex','scripts','resume-local-provider.sh')],{env:{...process.env,PATH:dirname(process.execPath)+':'+process.env.PATH}});
     if(runtime==='claude')return run('claude',['setup-token']);
     throw Error('Choose codex or claude');
   }
@@ -140,7 +147,7 @@ export async function main(argv,{run=invoke,write=console.log,info=console.error
     const values=rest.length?rest:await promptRegistration(runtime);
     const args=connectArgs(runtime,values);
     const script=join(root,runtime,'scripts',runtime==='codex'?'connect-local-provider.sh':'connect-claude-provider.sh');
-    return run('bash',[script,...args],{env:{...process.env,AGENT_OS_CONTAINER_ENGINE:engine}});
+    return run('bash',[script,...args],{env:{...process.env,AGENT_OS_CONTAINER_ENGINE:engine,PATH:dirname(process.execPath)+':'+process.env.PATH}});
   }
   if(command==='mcp'){
     if(rest.length)throw Error('MCP accepts one optional HTTPS /mcp endpoint');
@@ -157,8 +164,9 @@ export async function main(argv,{run=invoke,write=console.log,info=console.error
   if(['start','stop','restart','status','logs'].includes(command)){
     if(rest.length>1)throw Error('At most one provider ID is allowed');
     const unit=serviceUnit(runtime,rest[0],undefined,undefined,'container');
+    const id=runtime==='claude'?unit.slice('agent-os-claude-provider@'.length,-'.service'.length):undefined;
     if(command==='stop'||command==='restart')info('Ensure any active Agent OS task has reached a safe turn boundary.');
-    return command==='logs'?run('journalctl',['--user','-u',unit,'-n','100','--no-pager']):run('systemctl',['--user',command,unit,...(command==='status'?['--no-pager']:[])]);
+    return run(process.execPath,[join(root,'shared','runtime','service-manager.mjs'),command,runtime,...(id?[id]:[])]);
   }
   throw Error('Unknown command; use agent-os --help');
 }

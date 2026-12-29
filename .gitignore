@@ -2,3 +2,6 @@ node_modules/
 images/
 *.tgz
 .env
+
+shared/runtime/agent-os-flock
+dist/

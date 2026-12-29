@@ -1,6 +1,6 @@
 {
   "name": "@archeonis/agent-os-cli",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Agent OS CLI: local runtime providers and authorized MCP connection",
   "type": "module",
   "private": true,
@@ -22,12 +22,14 @@
     "claude/Containerfile",
     "shared/runtime/",
     "README.md",
+    "scripts/install.sh",
     "codex/system-prompt.txt",
     "claude/system-prompt.txt",
     "images/",
     "claude/Containerfile.base"
   ],
   "scripts": {
+    "build:lock": "cc -O2 -Wall -Wextra shared/runtime/portable-flock.c -o shared/runtime/agent-os-flock",
     "check": "find bin shared/runtime codex/runtime claude/runtime -name '*.mjs' -print0 | xargs -0 -n1 node --check",
     "test": "node --test test/*.test.mjs codex/test/local-provider.test.mjs codex/test/provider-service.test.mjs claude/test/claude-provider.test.mjs"
   },

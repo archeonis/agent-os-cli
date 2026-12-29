@@ -1,10 +1,11 @@
+import {syncDirectory} from './durable-directory.mjs';
 import {mkdir,readFile,open,rename,rm} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const maxFrame=32*1024;
-async function save(path,data){await mkdir(dirname(path),{recursive:true,mode:0o700});const tmp=path+'.'+randomUUID();const f=await open(tmp,'wx',0o600);try{await f.writeFile(JSON.stringify(data));await f.sync();}finally{await f.close();}try{await rename(tmp,path);const d=await open(dirname(path),'r');try{await d.sync();}finally{await d.close();}}finally{await rm(tmp,{force:true});}}
+async function save(path,data){await mkdir(dirname(path),{recursive:true,mode:0o700});const tmp=path+'.'+randomUUID();const f=await open(tmp,'wx',0o600);try{await f.writeFile(JSON.stringify(data));await f.sync();}finally{await f.close();}try{await rename(tmp,path);await syncDirectory(dirname(path));}finally{await rm(tmp,{force:true});}}
 async function load(path){try{return JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
 
 // Generic provider-side wire protocol. Agent OS sees an opaque environment ID,

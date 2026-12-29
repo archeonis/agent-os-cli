@@ -1,3 +1,4 @@
+import {syncDirectory} from './durable-directory.mjs';
 import {spawn,execFile,execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {mkdir,readFile,rename,rm,rmdir,open,lstat,chmod} from 'node:fs/promises';
@@ -13,14 +14,14 @@ import {acquireHostLock} from './host-lock.mjs';
 // credential brokerage and service registration belong to the control plane.
 const id=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 const imageRef=s=>typeof s==='string'&&s.length<=512&&/^[A-Za-z0-9][A-Za-z0-9./_:@-]*$/.test(s)&&!s.includes('..');
-const hostEnv=()=>Object.fromEntries(['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','XDG_RUNTIME_DIR','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME','DBUS_SESSION_BUS_ADDRESS'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+const hostEnv=()=>Object.fromEntries(['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','XDG_RUNTIME_DIR','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME','DBUS_SESSION_BUS_ADDRESS','TMPDIR'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
 function positive(v,min,max){if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)throw new Error('invalid resource limit');return v;}
 async function dir(p){await mkdir(p,{recursive:true,mode:0o700});const st=await lstat(p);if(!st.isDirectory()||st.isSymbolicLink()||(typeof process.getuid==='function'&&st.uid!==process.getuid()))throw new Error('unsafe runtime directory');await chmod(p,0o700);}
 async function readState(p){try{return JSON.parse(await readFile(p,'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
 async function writeState(p,state){
   const tmp=`${p}.${randomUUID()}.tmp`,f=await open(tmp,'wx',0o600);
   try{await f.writeFile(JSON.stringify(state)+'\n');await f.sync();}finally{await f.close();}
-  try{await rename(tmp,p);const parent=await open(resolve(p,'..'),'r');try{await parent.sync();}finally{await parent.close();}}
+  try{await rename(tmp,p);await syncDirectory(resolve(p,'..'));}
   finally{await rm(tmp,{force:true});}
 }
 function runExit(program,args,stdio=['ignore','ignore','ignore']){
@@ -73,7 +74,7 @@ export class LocalProvider {
     if(!['codex','claude'].includes(runtime)||runtime==='claude'&&(typeof subscriptionToken!=='string'||!/^sk-ant-oat[0-9]+-[A-Za-z0-9_-]{20,}$/.test(subscriptionToken)))throw Error('Claude subscription setup token required');
     if(typeof createServer!=='function')throw Error('runtime session factory required');
     if(!['podman','docker'].includes(engine))throw Error('Invalid configured engine');
-    const engineInfo=engine==='docker'?detectEngine('docker'):{name:'podman',rootless:true};
+    const engineInfo=engine==='docker'?detectEngine('docker'):(process.platform==='darwin'&&spawnProcess===spawn&&runPodman===runExit?detectEngine('podman'):{name:'podman',rootless:true});
     Object.assign(this,{image,podman:engine==='docker'?'docker':podman,engine,engineInfo,runtimeVersion,runtime,subscriptionToken,createServer,resources,selinux,spawnProcess,runPodman,onEvent,knownMcpTools});
   }
   async #session(sessionId){

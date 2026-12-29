@@ -3,11 +3,14 @@ import {join,resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {ProviderService} from './provider-service.mjs';
 import {ClaudeAdapter} from './claude-adapter.mjs';
+import {detectEngine} from '../../shared/runtime/container-engine.mjs';
 import {startImageUpdates} from '../../shared/runtime/image-updater.mjs';
 import {acquireHostLock} from './host-lock.mjs';
 
 const providerId=process.env.AGENT_OS_PROVIDER_ID;
 if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(providerId??''))throw Error('Invalid provider ID');
+const engine=process.env.AGENT_OS_CONTAINER_ENGINE??'podman';
+detectEngine(engine);
 const root=resolve(process.env.AGENT_OS_CLAUDE_ROOT??join(homedir(),'.local','share','agent-os-claude',providerId));
 const environmentId=process.env.AGENT_OS_ENVIRONMENT_ID??'claude-code';
 const image=process.env.AGENT_OS_CLAUDE_IMAGE;
