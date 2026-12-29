@@ -23,7 +23,9 @@ jobs:
             platform: linux-amd64
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
-          - runner: macos-15
+          # Build Apple Silicon on the available Intel runner. The official
+          # ARM64 Node binary and cross-compiled lock helper are hash/arch verified.
+          - runner: macos-26-intel
             platform: darwin-arm64
           - runner: macos-26-intel
             platform: darwin-amd64
@@ -44,6 +46,7 @@ jobs:
       - name: Build self-contained CLI archive
         env:
           PLATFORM: ${{ matrix.platform }}
+          AGENT_OS_TARGET_PLATFORM: ${{ matrix.platform }}
         run: |
           bash scripts/package-release.sh
           test -f "dist/agent-os-$PLATFORM.tar.gz"

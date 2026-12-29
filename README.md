@@ -69,3 +69,9 @@ The resulting draft becomes the latest release only after all four archives
 and their checksums have been verified. A periodic recovery check retries
 unpublished drafts. No manual release PR merge or local upgrade is required
 after the first installation of an updater-enabled release.
+
+The macOS ARM64 release bundle is cross-built on the hosted Intel macOS runner
+when using CI: the exact official ARM64 Node archive is SHA256-verified and both
+Node and the portable lock binary are checked for ARM64 Mach-O architecture.
+The packaged JavaScript is exercised with the same-version host Node; full
+native Apple Silicon runtime execution requires an Apple Silicon host.
