@@ -4,6 +4,13 @@ set -eu
 umask 077
 if [ "$(id -u)" = 0 ]; then echo "Run as your regular user, not root." >&2; exit 1; fi
 base_url=https://github.com/archeonis/agent-os-cli/releases/latest/download
+expected_version=
+if [ "$#" -ne 0 ]; then
+  [ "$#" -eq 2 ] && [ "$1" = --tag ] || { echo "Usage: install.sh [--tag vX.Y.Z]" >&2; exit 1; }
+  printf '%s\n' "$2" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || exit 1
+  base_url="https://github.com/archeonis/agent-os-cli/releases/download/$2"
+  expected_version=${2#v}
+fi
 case "$(uname -s)" in Linux) os=linux;; Darwin) os=darwin;; *) echo "Agent OS supports Linux and macOS." >&2; exit 1;; esac
 case "$(uname -m)" in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo "Unsupported CPU architecture." >&2; exit 1;; esac
 for cmd in curl tar; do command -v "$cmd" >/dev/null || { echo "Install $cmd first." >&2; exit 1; }; done
@@ -11,8 +18,8 @@ if command -v sha256sum >/dev/null; then check=sha256sum; elif command -v shasum
 name="agent-os-$os-$arch.tar.gz"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-curl -fLSs --proto '=https' --tlsv1.2 --retry 3 "$base_url/$name" -o "$work/$name"
-curl -fLSs --proto '=https' --tlsv1.2 --retry 3 "$base_url/$name.sha256" -o "$work/$name.sha256"
+curl -fLSs --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 --retry 3 "$base_url/$name" -o "$work/$name"
+curl -fLSs --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 --retry 3 "$base_url/$name.sha256" -o "$work/$name.sha256"
 # Compare the single expected artifact, not arbitrary paths from the checksum file.
 expected=$(awk 'NR==1 {print $1}' "$work/$name.sha256")
 [ "$(printf '%s' "$expected" | wc -c | tr -d ' ')" = 64 ] || exit 1
@@ -29,7 +36,16 @@ fi
 stage=$(mktemp -d "$HOME/.local/lib/agent-os-cli/releases/.install.XXXXXXXX")
 trap 'rm -rf "$work" "$stage"' EXIT HUP INT TERM
 tar -xzf "$work/$name" -C "$stage" --strip-components=1
-"$stage/bin/agent-os" --version
+version=$("$stage/bin/agent-os" --version)
+printf '%s\n' "$version"
+[ -z "$expected_version" ] || [ "$version" = "$expected_version" ] || { echo "Unexpected release version." >&2; exit 1; }
+# New releases promote atomically under a kernel-owned lock, refresh the
+# registered daemon, publish the executable symlink, and register the timer.
+if [ -f "$stage/host/runtime/cli-updater.mjs" ]; then
+  "$stage/bin/agent-os" activate-release "$actual"
+  exit 0
+fi
+# Transitional bootstrap for the last release without the updater.
 if [ ! -d "$target" ]; then mv "$stage" "$target"; fi
 # Refresh the registered service before switching the public CLI symlink.
 # During rollout main may be newer than the latest published release.

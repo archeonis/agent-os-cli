@@ -6,6 +6,7 @@ import {join,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {hostCommands,hostMain,validateHostArgs} from '../host/runtime/host-cli.mjs';
 import {detectEngine} from '../shared/runtime/container-engine.mjs';
+import {updateCli,activateRelease} from '../host/runtime/cli-updater.mjs';
 
 const VERSION=createRequire(import.meta.url)('../package.json').version;
 const publicMcp='https://agent-os.archeonis.dev/mcp';
@@ -18,7 +19,7 @@ export const help=()=>`Agent OS CLI ${VERSION}
   agent-os models
   agent-os login codex|claude|antigravity
   agent-os login codex|antigravity --profile NAME
-  agent-os update codex|claude|antigravity
+  agent-os update [cli|codex|claude|antigravity]
   agent-os start|stop|restart|status|logs
   agent-os refresh-daemon
   agent-os doctor [--engine auto|docker|podman]
@@ -27,6 +28,7 @@ export const help=()=>`Agent OS CLI ${VERSION}
 
 Copy the generated connect command from Agent OS Integrations.
 One host daemon; tasks run in isolated containers using Docker or Podman.
+Stable CLI releases and runtime images update automatically.
 Wait for active work to finish before stopping or restarting the host.
 MCP runs a stdio proxy with human OAuth authorization, not a provider credential.`;
 
@@ -44,10 +46,12 @@ function invoke(program,args,{env=process.env}={}){
     child.once('close',(code,signal)=>resolve(code??(signal?1:0)));
   });
 }
-export async function main(argv,{run=invoke,write=console.log,detect=detectEngine,runHost=hostMain}={}){
+export async function main(argv,{run=invoke,write=console.log,detect=detectEngine,runHost=hostMain,runUpdate=updateCli,activate=activateRelease}={}){
   const [command,...args]=argv;
   if(!command||command==='--help'||command==='help'){write(help());return 0;}
   if(command==='--version'){if(args.length)throw Error('Usage: agent-os --version');write(VERSION);return 0;}
+  if(command==='update'&&(args.length===0||(args.length===1&&args[0]==='cli'))){await runUpdate();return 0;}
+  if(command==='activate-release'){if(args.length!==1)throw Error('Internal installer activation');await activate(args[0]);return 0;}
   if(command==='doctor'){
     if(args.length!==0&&(args.length!==2||args[0]!=='--engine'||!['auto','podman','docker'].includes(args[1])))throw Error('Usage: agent-os doctor [--engine auto|docker|podman]');
     const e=detect(args[1]??'auto');write('Container engine ready: '+e.name);
