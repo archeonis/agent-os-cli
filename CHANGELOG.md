@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/archeonis/agent-os-cli/compare/v0.10.0...v0.11.0) (2026-12-30)
+
+
+### Features
+
+* align managed runtime wake policy with MCP Events ([2ca3c30](https://github.com/archeonis/agent-os-cli/commit/2ca3c3038fe29eaa92fd224ec953817726e319e4))
+
 ## [0.10.0](https://github.com/archeonis/agent-os-cli/compare/v0.9.1...v0.10.0) (2026-12-30)
 
 
