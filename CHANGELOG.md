@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/archeonis/agent-os-cli/compare/v0.9.1...v0.10.0) (2026-12-30)
+
+
+### Features
+
+* release progressive MCP skill and tool discovery ([f30213c](https://github.com/archeonis/agent-os-cli/commit/f30213cddfd3f65baafca7adba9a952b820fadd9))
+
 ## [0.9.1](https://github.com/archeonis/agent-os-cli/compare/v0.9.0...v0.9.1) (2026-12-29)
 
 
