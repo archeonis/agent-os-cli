@@ -6,7 +6,7 @@ const MAX_LINE=16*1024*1024;
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 export function claudeArgs({threadId,resume,mcp,native=false,model}){
   if(!uuid(threadId)||!mcp)throw Error('Claude session and scoped MCP configuration required');
-  const config={mcpServers:{agent_os:{type:'http',url:mcp.url,headers:{Authorization:'Bearer ${AGENT_OS_MCP_TOKEN}'}}}};
+  const config={mcpServers:{agent_os:{type:'http',url:mcp.url,alwaysLoad:false,headers:{Authorization:'Bearer ${AGENT_OS_MCP_TOKEN}'}}}};
   return ['-p','--verbose','--output-format','stream-json','--strict-mcp-config','--mcp-config',JSON.stringify(config),
     '--setting-sources','','--append-system-prompt-file','/opt/agent-os/system-prompt.txt', ...(native?['--settings',JSON.stringify({sandbox:{enabled:true,failIfUnavailable:true,allowUnsandboxedCommands:false}})]:[]), '--permission-mode','acceptEdits','--allowedTools','Bash,mcp__agent_os__*',
     ...(model?['--model',model]:[]),resume?'--resume':'--session-id',threadId];

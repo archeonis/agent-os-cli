@@ -11,7 +11,7 @@ data.permissions={allow:['mcp(agent_os/*)','command(git)','command(npm)','comman
 await writeFile(settings,JSON.stringify(data),{mode:0o600});
 const url=new URL(process.env.AGENT_OS_MCP_URL);
 if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/mcp'||!/^rp1_[A-Za-z0-9_-]{118}$/.test(process.env.AGENT_OS_MCP_TOKEN??''))throw Error('Missing scoped MCP credential');
-await writeFile('/tmp/agent-os-mcp.json',JSON.stringify({mcpServers:{agent_os:{serverUrl:url.href,headers:{Authorization:'Bearer '+process.env.AGENT_OS_MCP_TOKEN}}}}),{mode:0o600});
+await writeFile('/tmp/agent-os-mcp.json',JSON.stringify({mcpServers:{agent_os:{serverUrl:url.href,tools:{get_workspace:{eager:true}},headers:{Authorization:'Bearer '+process.env.AGENT_OS_MCP_TOKEN}}}}),{mode:0o600});
 await rm(config+'/mcp_config.json',{force:true});
 await symlink('/tmp/agent-os-mcp.json',config+'/mcp_config.json');
 await writeFile(home+'/.gemini/AGENTS.md',await readFile('/opt/agent-os/system-prompt.txt'),{mode:0o600});

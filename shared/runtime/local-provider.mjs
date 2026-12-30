@@ -66,20 +66,20 @@ export function podmanArgs({engine='podman',rootless=false,name,workspace,codexH
     '--cpus',String(cpus),'--memory',`${memoryMiB}m`,'--pids-limit',String(pidsLimit),
     '--volume',mount(workspace,'/workspace'),'--volume',mount(codexHome,runtime==='claude'?'/claude-state':runtime==='antigravity'?'/agy-state':'/codex-state'),
     ...(runtime==='antigravity'?['--volume',mount(authRoot,'/agy-auth')]:[]),
-    '--workdir','/workspace',...(runtime==='antigravity'?['--env','HOME=/agy-state','--env','AGY_CLI_DISABLE_AUTO_UPDATE=true','--env','AGENT_OS_MCP_URL']:runtime==='claude'?['--env','HOME=/claude-state','--env','CLAUDE_CONFIG_DIR=/claude-state/.claude','--env','CLAUDE_CODE_OAUTH_TOKEN','--env','DISABLE_AUTOUPDATER=1','--env','CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1']:['--env',managedCheckout?'HOME=/codex-state/home':'HOME=/tmp','--env','CODEX_HOME=/codex-state',...(managedCheckout?['--env','PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/codex-state/home/.local/bin']:[])]),
+    '--workdir','/workspace',...(runtime==='antigravity'?['--env','HOME=/agy-state','--env','AGY_CLI_DISABLE_AUTO_UPDATE=true','--env','AGENT_OS_MCP_URL']:runtime==='claude'?['--env','HOME=/claude-state','--env','CLAUDE_CONFIG_DIR=/claude-state/.claude','--env','CLAUDE_CODE_OAUTH_TOKEN','--env','DISABLE_AUTOUPDATER=1','--env','ENABLE_TOOL_SEARCH=true','--env','CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1']:['--env',managedCheckout?'HOME=/codex-state/home':'HOME=/tmp','--env','CODEX_HOME=/codex-state',...(managedCheckout?['--env','PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/codex-state/home/.local/bin']:[])]),
     ...(agentOsMcp?['--env','AGENT_OS_MCP_TOKEN']:[]),
     '--entrypoint',bootstrap?'node':runtime==='antigravity'?'/opt/agent-os/agy-entrypoint':runtime==='claude'?'claude':'codex',image,...command];
 }
 
 export class LocalProvider {
-  constructor({root,image,podman='podman',runtimeVersion='codex-0.175.0',model,runtime='codex',subscriptionToken,authRoot,loginProfile,createServer,engine=process.env.AGENT_OS_CONTAINER_ENGINE??'podman',resources={},selinux=selinuxEnabled(),spawnProcess=spawn,runPodman=runExit,onEvent=async()=>{},knownMcpTools=[]}){
+  constructor({root,image,podman='podman',runtimeVersion='codex-0.175.0',model,runtime='codex',subscriptionToken,authRoot,loginProfile,createServer,engine=process.env.AGENT_OS_CONTAINER_ENGINE??'podman',resources={},selinux=selinuxEnabled(),spawnProcess=spawn,runPodman=runExit,onEvent=async()=>{},knownMcpTools=[],loadMcpCatalog}){
     this.root=resolve(root);if(!imageRef(image))throw new Error('invalid image reference');
     if(!['codex','claude','antigravity'].includes(runtime)||runtime==='claude'&&(typeof subscriptionToken!=='string'||!/^sk-ant-oat[0-9]+-[A-Za-z0-9_-]{20,}$/.test(subscriptionToken)))throw Error('Claude subscription setup token required');
     if(runtime==='antigravity'&&(!authRoot||!loginProfile))throw Error('Managed Antigravity login required');
     if(typeof createServer!=='function')throw Error('runtime session factory required');
     if(!['podman','docker'].includes(engine))throw Error('Invalid configured engine');
     const engineInfo=engine==='docker'?detectEngine('docker'):(process.platform==='darwin'&&spawnProcess===spawn&&runPodman===runExit?detectEngine('podman'):{name:'podman',rootless:true});
-    Object.assign(this,{image,model,podman:engine==='docker'?'docker':podman,engine,engineInfo,runtimeVersion,runtime,subscriptionToken,authRoot,loginProfile,createServer,resources,selinux,spawnProcess,runPodman,onEvent,knownMcpTools});
+    Object.assign(this,{image,model,podman:engine==='docker'?'docker':podman,engine,engineInfo,runtimeVersion,runtime,subscriptionToken,authRoot,loginProfile,createServer,resources,selinux,spawnProcess,runPodman,onEvent,knownMcpTools,loadMcpCatalog});
   }
   async #session(sessionId){
     if(!id(sessionId))throw new Error('invalid session ID');
@@ -179,7 +179,8 @@ export class LocalProvider {
       await writeState(p.statePath,state);
       let server,deliveryFailure=false,turnIssued=false;let chain=Promise.resolve();
       const emit=event=>{chain=chain.then(()=>this.onEvent(event)).catch(()=>{deliveryFailure=true;});};
-      const normalize=telemetryNormalizer({sessionId,executionId,knownMcpTools:this.knownMcpTools,runtime:this.runtime,model:this.model,previousUsage:previous?.usageBaseline,resumed:!!previous?.threadId});
+      const catalog=mcp&&this.loadMcpCatalog?await this.loadMcpCatalog(mcp).catch(()=>[]):[];
+      const normalize=telemetryNormalizer({sessionId,executionId,knownMcpTools:catalog.length?catalog:this.knownMcpTools,runtime:this.runtime,model:this.model,previousUsage:previous?.usageBaseline,resumed:!!previous?.threadId});
       try{
         if(checkout){
           let preparation;
@@ -212,7 +213,7 @@ export class LocalProvider {
           }
         }
         const managedCheckout=this.runtime==='codex'&&!!state.checkout;
-        const config=['cli_auth_credentials_store="file"','developer_instructions='+JSON.stringify("You are a task agent supervised by Agent OS. Use the Agent OS MCP tools as the authoritative source for task context, assignment, plan dependencies, acceptance criteria, project knowledge, communication and progress. Read the current skill and task delegation before starting. Never invent completion evidence. Report progress and evidence through Agent OS and request human intervention when blocked or approval is needed. Use the Agent OS Git proxy when provided. Respect the assigned task and the container boundary; do not request host credentials or modify host configuration. Preserve session continuity and follow the current Agent OS skill over this general guidance."),...(mcp?[
+        const config=['cli_auth_credentials_store="file"','developer_instructions='+JSON.stringify("You are a task agent supervised by Agent OS. Use the Agent OS MCP tools as the authoritative source for task context, assignment, plan dependencies, acceptance criteria, project knowledge, communication and progress. Discover get_skill using native tool search; load agentos-core and agentos-execution, then the current task delegation. Load other module skills and references only when needed. If the registry is unavailable, fall back to get_agent_os_skill. Never invent completion evidence. Report progress and evidence through Agent OS and request human intervention when blocked or approval is needed. Use the Agent OS Git proxy when provided. Respect the assigned task and the container boundary; do not request host credentials or modify host configuration. Preserve session continuity and follow the current Agent OS skill over this general guidance."),...(mcp?[
           'mcp_servers.agent-os.url='+JSON.stringify(mcp.url),
           'mcp_servers.agent-os.bearer_token_env_var="AGENT_OS_MCP_TOKEN"',
           'mcp_servers.agent-os.required=true',

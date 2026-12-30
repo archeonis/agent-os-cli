@@ -14,8 +14,8 @@ function commandLabel(command){
 }
 const counters=['inputTokens','cachedInputTokens','cacheWriteInputTokens','outputTokens','reasoningOutputTokens','totalTokens'];
 const counts=t=>Object.fromEntries(counters.flatMap(k=>integer(t?.[k])===undefined?[]:[[k,t[k]]]));
-const toolLabels=new Set(['Read','Grep','Glob','WebSearch','WebFetch','Task','Agent','TodoWrite','Skill','AskUserQuestion','view_file','list_dir','grep_search','find_by_name','search_web','read_url_content','browser_subagent','ask_permission']);
-const nativeLabels={dynamicToolCall:'Dynamic tool',webSearch:'Web search',collabAgentToolCall:'Agent tool',imageView:'Image view',imageGeneration:'Image generation',contextCompaction:'Context compaction'};
+const toolLabels=new Set(['Read','Grep','Glob','WebSearch','WebFetch','Task','Agent','TodoWrite','Skill','ToolSearch','tool_search','call_mcp_tool','AskUserQuestion','view_file','list_dir','grep_search','find_by_name','search_web','read_url_content','browser_subagent','ask_permission']);
+const nativeLabels={toolSearch:'Tool search',toolSearchCall:'Tool search',dynamicToolCall:'Dynamic tool',webSearch:'Web search',collabAgentToolCall:'Agent tool',imageView:'Image view',imageGeneration:'Image generation',contextCompaction:'Context compaction'};
 export function telemetryNormalizer({sessionId,executionId,knownMcpTools=[],runtime='codex',model,previousUsage,resumed=false}){
   let sequence=0, baseline=previousUsage?.counts, baselineThread=previousUsage?.threadId;
   const known=new Set(knownMcpTools), seen=new Set();

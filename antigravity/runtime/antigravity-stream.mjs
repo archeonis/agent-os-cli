@@ -24,14 +24,14 @@ export class AntigravityStream extends EventEmitter{
     const consume=m=>{
       if(!m||typeof m!=='object'||terminal)throw Error('Unexpected Antigravity event');
       if(m.event==='init'){
-        if(actual||!uuid(m.conversation_id)||threadId&&threadId!==m.conversation_id||m.init?.cwd!=='/workspace'||!Array.isArray(m.init?.tools)||!m.init.tools.some(t=>mcpName(t)==='get_agent_os_skill'))throw Error('Antigravity init or MCP unavailable');
+        if(actual||!uuid(m.conversation_id)||threadId&&threadId!==m.conversation_id||m.init?.cwd!=='/workspace'||!Array.isArray(m.init?.tools)||!m.init.tools.some(t=>['get_workspace','get_skill','get_agent_os_skill'].includes(mcpName(t))))throw Error('Antigravity init or MCP unavailable');
         actual=m.conversation_id;notify('turn/started',{turn:{id:turnId,status:'inProgress'}});
       }else if(m.event==='step_update'){
         const s=m.step_update;
         if(!actual||s?.conversation_id!==actual||!Number.isSafeInteger(s.step_index)||!['ACTIVE','DONE'].includes(s.state))throw Error('Invalid Antigravity step');
         if(s.state==='DONE')reportUsage(s.usage,'step-'+s.step_index);
         if(s.step_type!=='tool')return;
-        const name=s.tool_name, key=String(s.step_index), tool=mcpName(name);
+        const name=s.tool_name, key=String(s.step_index), tool=mcpName(name)??(name==='call_mcp_tool'&&s.tool_info?.parameters?.ServerName==='agent_os'&&/^[a-z][a-z0-9_]{0,100}$/.test(s.tool_info?.parameters?.ToolName??'')?s.tool_info.parameters.ToolName:undefined);
         if(finished.has(key))return;
         let item=items.get(key);
         if(!item){
