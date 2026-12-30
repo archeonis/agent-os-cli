@@ -30,7 +30,7 @@ export function scopedMcp(mcp,{fetcher=fetch}={}){
 export function checkoutOperation(job,mcp,{call=scopedMcp(mcp)}={}){
   let handoff;
   if(job.kind==='start')handoff=handoffContext(job);
-  const publicPrompt=handoff? 'You are an Agent OS delegated worker. The provider has accepted this task and prepared its assigned branch using the native Git proxy. Do not accept or claim it again. Load get_agent_os_skill and get_knowledge_graph_skill, use the logical session UUID, and verify your assignment before work. Use the existing Git checkout; renew Git proxy access when needed.\n'+JSON.stringify({delegationId:handoff.delegationId,sessionId:job.sessionId,planId:handoff.planId,taskId:handoff.taskId,repository:handoff.repository,branch:handoff.branch,title:handoff.title,instructions:handoff.instructions}):job.prompt;
+  const publicPrompt=handoff? 'You are an Agent OS delegated worker. The provider has accepted this task and prepared its assigned branch using the native Git proxy. Do not accept or claim it again. Discover get_skill; load agentos-core and agentos-execution, and additional modules only as needed (legacy get_agent_os_skill if unavailable). Use the logical session UUID, and verify your assignment before work. Use the existing Git checkout; renew Git proxy access when needed.\n'+JSON.stringify({delegationId:handoff.delegationId,sessionId:job.sessionId,planId:handoff.planId,taskId:handoff.taskId,repository:handoff.repository,branch:handoff.branch,title:handoff.title,instructions:handoff.instructions}):job.prompt;
   return {prompt:publicPrompt,async prepare(previous){
     let bound=previous;
     if(handoff){
@@ -53,8 +53,14 @@ export function checkoutOperation(job,mcp,{call=scopedMcp(mcp)}={}){
       if(access.planId!==planId||access.taskId!==taskId||access.actor!==actor||access.assignmentId!==assignmentId||
         !repo(access.gitRepository)||!same(access.gitRepository,bound.gitRepository)||access.gitBranch!==bound.gitBranch||access.transportVersion!==2||
         access.url!==`https://agent-os.archeonis.dev/api/agent-os/git/task/${planId}/${taskId}.git`||!branch(access.mergeTarget)||!access.gitAccessToken||!Number.isSafeInteger(access.expiresAt)||access.expiresAt<=Date.now())throw Error('Mismatched Git capability');
-      const skill=await call('get_agent_os_skill');
-      const script=skill.files?.find(f=>f.path==='scripts/git-proxy-setup.mjs')?.content;
+      let script;
+      try {
+        const reference=await call('get_skill_reference',{name:'agentos-git',path:'scripts/git-proxy-setup.mjs'});
+        script=reference.content;
+      } catch {
+        const skill=await call('get_agent_os_skill');
+        script=skill.files?.find(f=>f.path==='scripts/git-proxy-setup.mjs')?.content;
+      }
       if(typeof script!=='string'||!script.startsWith('#!/usr/bin/env node')||script.length>250000)throw Error('Native proxy helper missing');
       return {bound,access,script,renew:!handoff,containerScript:checkoutScript};
     }catch(error){if(handoff)await this.failed(bound);throw error;}
