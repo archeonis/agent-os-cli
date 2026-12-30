@@ -58,6 +58,10 @@ agent-os start
 Only add profiles you actually need. Existing sessions keep their original profile and model. The provider capacity is shared across all runtimes and workspaces.
 
 
+### Progressive MCP discovery
+
+The provider fetches the authenticated operation's current MCP tool catalog for telemetry labels, rather than maintaining a hardcoded allowlist. Codex uses native discovery, Claude Code explicitly enables Tool Search, and Antigravity keeps only the workspace connection check eager. Workers discover `get_skill` for the core and execution guides; module instructions and references are loaded when needed. Legacy servers remain supported through `get_agent_os_skill`.
+
 ### Delivery
 
 Task branches are integrated using the **Merge to main** workflow (`branch`,
