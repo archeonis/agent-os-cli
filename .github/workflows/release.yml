@@ -253,6 +253,7 @@ jobs:
           echo "sha=$HEAD" >> "$GITHUB_OUTPUT"
 
   publish:
+    name: 'Publish CLI ${{ needs.plan.outputs.sha || needs.integrate_release_pr.outputs.sha }}'
     needs: [plan, build, check_release_pr, integrate_release_pr]
     if: ${{ !cancelled() && needs.plan.result == 'success' &&
       ((needs.plan.outputs.tag != '' && (needs.build.result == 'success' ||
