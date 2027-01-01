@@ -61,10 +61,10 @@ test('concurrent execution is rejected by session fence',async()=>isolated(async
  await first;assert.equal(h.calls.length,1);
 }));
 test('telemetry emits only approved command forms, tool names and measured metadata',()=>{
- const f=telemetryNormalizer({sessionId:'s',executionId:'e',knownMcpTools:['agent-os/get_plan']});
+ const f=telemetryNormalizer({sessionId:'s',executionId:'e',knownMcpTools:['agent-os/get_goal']});
  const item=(item)=>({method:'item/completed',params:{threadId:'t',turnId:'u',item:{id:'i',...item}}});
  const command=f(item({type:'commandExecution',command:'curl -H Authorization:secret',aggregatedOutput:'secret',exitCode:0}));assert.equal(command.payload.summary,'Shell command');
- const mcp=f(item({type:'mcpToolCall',server:'agent-os',tool:'get_plan',arguments:{token:'secret'},result:'secret'}));assert.equal(mcp.payload.summary,'agent-os/get_plan');assert.ok(!JSON.stringify([command,mcp]).includes('secret'));
+ const mcp=f(item({type:'mcpToolCall',server:'agent-os',tool:'get_goal',arguments:{token:'secret'},result:'secret'}));assert.equal(mcp.payload.summary,'agent-os/get_goal');assert.ok(!JSON.stringify([command,mcp]).includes('secret'));
  assert.equal(f(item({type:'reasoning',summary:['private']})),null);
  assert.equal(f({method:'item/agentMessage/delta',params:{threadId:'t',turnId:'u',delta:'secret'}}),null);
 });

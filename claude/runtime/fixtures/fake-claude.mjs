@@ -7,6 +7,6 @@ if(resume&&await readFile(state+'/thread','utf8').catch(()=>null)!==id)process.e
 if(!resume)await writeFile(state+'/thread',id);
 emit({type:'system',subtype:'init',mcp_servers:[{name:'agent_os',status:prompt==='missing-mcp'?'failed':'connected'}]});
 if(prompt==='disconnect')process.exit(1);
-emit({type:'assistant',message:{content:[{type:'thinking',thinking:'PRIVATE'},{type:'tool_use',id:'toolu_1',name:'Bash',input:{command:'npm test'}},{type:'tool_use',id:'toolu_2',name:'mcp__agent_os__get_plan',input:{secret:'PRIVATE'}}]}});
+emit({type:'assistant',message:{content:[{type:'thinking',thinking:'PRIVATE'},{type:'tool_use',id:'toolu_1',name:'Bash',input:{command:'npm test'}},{type:'tool_use',id:'toolu_2',name:'mcp__agent_os__get_goal',input:{secret:'PRIVATE'}}]}});
 emit({type:'user',message:{content:[{type:'tool_result',tool_use_id:'toolu_1',content:'PRIVATE'},{type:'tool_result',tool_use_id:'toolu_2',content:'PRIVATE'}]}});
 emit({type:'result',subtype:'success',is_error:false,result:'PRIVATE',usage:{input_tokens:5,output_tokens:7}});

@@ -35,7 +35,7 @@ function runApproval({agentOsMcp=true, request={},reviewApproval}={}) {
 }
 
 test('authorized Agent OS skill and task MCP approvals use one-time acceptance',async()=>{
-  for(const name of ['get_agent_os_skill','get_knowledge_graph_skill','accept_delegated_task','set_criterion']){
+  for(const name of ['get_agent_os_skill','get_knowledge_graph_skill','accept_delegated_objective','set_success_criterion']){
     const result=await runApproval({request:{params:{_meta:{codex_approval_kind:'mcp_tool_call',tool_name:name,persist:['session','always']}}}});
     assert.deepEqual(result,{id:'approval-1',result:{action:'accept',content:{}}});
   }
@@ -49,7 +49,7 @@ test('other MCP servers, unbound operations, wrong threads, arbitrary forms and 
     {request:{params:{mode:'url'}}},
     {request:{params:{_meta:{codex_approval_kind:'plugin_install',tool_name:'get_agent_os_skill'}}}},
     {request:{params:{_meta:{codex_approval_kind:'mcp_tool_call'}}}},
-    {request:{params:{_meta:{codex_approval_kind:'mcp_tool_call',tool_name:'get_plan',codex_strict_auto_review:true}}}},
+    {request:{params:{_meta:{codex_approval_kind:'mcp_tool_call',tool_name:'get_goal',codex_strict_auto_review:true}}}},
     {request:{params:{requestedSchema:{type:'object',properties:{password:{type:'string'}}}}}},
   ];
   for(const options of requests)assert.deepEqual((await runApproval(options)).result,{action:'decline',content:null});
