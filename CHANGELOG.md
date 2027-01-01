@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/archeonis/agent-os-cli/compare/v0.11.0...v0.11.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* migrate delegated checkout to canonical Objective MCP tools ([1999847](https://github.com/archeonis/agent-os-cli/commit/1999847c7b38d93cbbd2f1bcb17470ecd846e078))
+
 ## [0.11.0](https://github.com/archeonis/agent-os-cli/compare/v0.10.0...v0.11.0) (2026-12-30)
 
 
