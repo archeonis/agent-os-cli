@@ -9,7 +9,11 @@ const branch=s=>typeof s==='string'&&s.length>0&&s.length<=1024&&!/[\x00-\x20\x7
 // Read only the control-plane startup envelope, not arbitrary task instructions.
 // Legacy servers append the envelope as the final JSON line of the prompt.
 export function handoffContext(job){
-  const context=job.bootstrap??JSON.parse(job.prompt.slice(job.prompt.lastIndexOf('\n')+1));
+  const raw=job.bootstrap??JSON.parse(job.prompt.slice(job.prompt.lastIndexOf('\n')+1));
+  // Keep the durable checkout binding compatible with existing sessions, while
+  // accepting either startup-envelope vocabulary. Reject contradictory aliases.
+  if((raw.goalId&&raw.planId&&raw.goalId!==raw.planId)||(raw.objectiveId&&raw.taskId&&raw.objectiveId!==raw.taskId))throw Error('Invalid bootstrap binding');
+  const context={...raw,planId:raw.goalId??raw.planId,taskId:raw.objectiveId??raw.taskId};
   if(!uuid(context.delegationId)||context.delegationId!==job.assignmentId||context.sessionId!==job.sessionId||
     !uuid(context.planId)||!uuid(context.taskId)||!/^[a-f0-9]{64}$/.test(context.bootstrapToken??'')||
     !repo(context.repository)||!branch(context.branch))throw Error('Invalid bootstrap binding');
@@ -30,21 +34,21 @@ export function scopedMcp(mcp,{fetcher=fetch}={}){
 export function checkoutOperation(job,mcp,{call=scopedMcp(mcp)}={}){
   let handoff;
   if(job.kind==='start')handoff=handoffContext(job);
-  const publicPrompt=handoff? 'You are an Agent OS delegated worker. The provider has accepted this task and prepared its assigned branch using the native Git proxy. Do not accept or claim it again. Discover get_skill; load agentos-core and agentos-execution, and additional modules only as needed (legacy get_agent_os_skill if unavailable). Use the logical session UUID, and verify your assignment before work. Use the existing Git checkout; renew Git proxy access when needed.\n'+JSON.stringify({delegationId:handoff.delegationId,sessionId:job.sessionId,planId:handoff.planId,taskId:handoff.taskId,repository:handoff.repository,branch:handoff.branch,title:handoff.title,instructions:handoff.instructions}):job.prompt;
+  const publicPrompt=handoff? 'You are an Agent OS delegated worker. The provider has accepted this Objective and prepared its assigned branch using the native Git proxy. Do not accept or claim it again. Discover get_skill; load agentos-core and agentos-execution, and additional modules only as needed (legacy get_agent_os_skill if unavailable). Use the logical session UUID, and verify your assignment before work. Use the existing Git checkout; renew Git proxy access when needed.\n'+JSON.stringify({delegationId:handoff.delegationId,sessionId:job.sessionId,goalId:handoff.planId,objectiveId:handoff.taskId,repository:handoff.repository,branch:handoff.branch,title:handoff.title,instructions:handoff.instructions}):job.prompt;
   return {prompt:publicPrompt,async prepare(previous){
     let bound=previous;
     if(handoff){
-      const a=await call('accept_delegated_task',{delegationId:handoff.delegationId,sessionId:job.sessionId,bootstrapToken:handoff.bootstrapToken});
-      if(a.delegationId!==handoff.delegationId||a.actor!==job.sessionId||a.planId!==handoff.planId||a.taskId!==handoff.taskId||
+      const a=await call('accept_delegated_objective',{delegationId:handoff.delegationId,sessionId:job.sessionId,bootstrapToken:handoff.bootstrapToken});
+      if(a.delegationId!==handoff.delegationId||a.actor!==job.sessionId||a.goalId!==handoff.planId||a.objectiveId!==handoff.taskId||
         !uuid(a.assignmentId)||!repo(a.gitRepository)||!same(a.gitRepository,handoff.repository)||a.gitBranch!==handoff.branch)throw Error('Mismatched accepted assignment');
-      bound={delegationId:a.delegationId,planId:a.planId,taskId:a.taskId,actor:a.actor,assignmentId:a.assignmentId,gitRepository:a.gitRepository,gitBranch:a.gitBranch};
+      bound={delegationId:a.delegationId,planId:a.goalId,taskId:a.objectiveId,actor:a.actor,assignmentId:a.assignmentId,gitRepository:a.gitRepository,gitBranch:a.gitBranch};
     }else{
       // A completed or revoked task can still receive an Inbox wake. Do not
       // refresh Git access after the original assignment has ended.
       if(!bound)return null;
-      const d=await call('get_task_delegation',{delegationId:job.assignmentId});
+      const d=await call('get_objective_delegation',{delegationId:job.assignmentId});
       if(d.status!=='accepted'||!d.leaseLive)return null;
-      if(d.sessionId!==job.sessionId||d.planId!==bound.planId||d.taskId!==bound.taskId)throw Error('Mismatched resumed assignment');
+      if(d.sessionId!==job.sessionId||d.goalId!==bound.planId||d.objectiveId!==bound.taskId)throw Error('Mismatched resumed assignment');
     }
     if(bound.delegationId!==job.assignmentId||bound.actor!==job.sessionId||!uuid(bound.assignmentId))throw Error('Mismatched checkout assignment');
     try{
@@ -67,7 +71,7 @@ export function checkoutOperation(job,mcp,{call=scopedMcp(mcp)}={}){
   },async failed(bound){
     // Record a visible infrastructure blocker rather than starting an agent
     // against an empty directory or retrying under a different assignment.
-    if(bound)await call('set_status',{planId:bound.planId,taskId:bound.taskId,actor:bound.actor,assignmentId:bound.assignmentId,status:'blocked',note:'Provider checkout preflight failed before the agent turn; inspect the provider setup and retry the delegation.'}).catch(()=>{});
+    if(bound)await call('set_objective_status',{goalId:bound.planId,objectiveId:bound.taskId,actor:bound.actor,assignmentId:bound.assignmentId,status:'blocked',note:'Provider checkout preflight failed before the agent turn; inspect the provider setup and retry the delegation.'}).catch(()=>{});
   }};
 }
 

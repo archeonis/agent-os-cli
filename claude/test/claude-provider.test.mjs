@@ -14,7 +14,7 @@ const image='localhost/claude:2.1.352';
 async function isolated(fn){const root=await mkdtemp(join(tmpdir(),'agentos-claude-'));try{await fn(root);}finally{await rm(root,{recursive:true,force:true});}}
 function harness(root){
   const calls=[],events=[],envs=[];
-  const provider=new LocalProvider({root,image,runtime:'claude',runtimeVersion:'claude-2.1.352',subscriptionToken,knownMcpTools:['agent-os/get_plan'],runPodman:async()=>1,onEvent:async event=>events.push(event),spawnProcess:(_bin,args,options)=>{
+  const provider=new LocalProvider({root,image,runtime:'claude',runtimeVersion:'claude-2.1.352',subscriptionToken,knownMcpTools:['agent-os/get_goal'],runPodman:async()=>1,onEvent:async event=>events.push(event),spawnProcess:(_bin,args,options)=>{
     calls.push(args);envs.push(options.env);
     const mount=args.find(a=>a.includes(':/claude-state:')).split(':')[0];
     const command=args.slice(args.indexOf('--entrypoint')+3);
@@ -37,7 +37,7 @@ test('Claude subscription and MCP secrets are passed by environment, not argv, a
   assert.equal(h.envs[0].CLAUDE_CODE_OAUTH_TOKEN,subscriptionToken);
   assert.equal(h.envs[0].ANTHROPIC_API_KEY,undefined);
   assert.ok(h.events.some(e=>e.kind==='runtime.command.completed'&&e.payload.summary==='npm test'));
-  assert.ok(h.events.some(e=>e.kind==='runtime.tool.completed'&&e.payload.summary==='agent-os/get_plan'));
+  assert.ok(h.events.some(e=>e.kind==='runtime.tool.completed'&&e.payload.summary==='agent-os/get_goal'));
   assert.ok(h.events.some(e=>e.kind==='runtime.usage.updated'&&e.payload.outputTokens===7));
   assert.ok(!JSON.stringify(h.events).includes('PRIVATE'));
 }));
